@@ -1077,6 +1077,14 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             }
         else:
             file_xml_out = mp.run(text)
+            if file_xml_out is None:
+                yield json.dumps(
+                    {
+                        "error": "Mission did not pass verification; "
+                        "nothing was sent to the robot."
+                    }
+                ) + "\n"
+                return
             with open(file_xml_out, "r") as f:
                 result = f.read()
 

@@ -177,6 +177,11 @@ def main(config: str):
             )
 
         file_xml_out = mp.run(mp_input)
+        if file_xml_out is None:
+            logger.error(
+                "Mission did not pass verification; nothing was sent to the robot."
+            )
+            continue
 
         # Send XML and tree points if available
         tree_points = (

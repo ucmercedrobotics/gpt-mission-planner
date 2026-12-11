@@ -3,7 +3,7 @@ import logging
 import os
 import socket
 from dataclasses import dataclass
-from typing import Tuple, Any
+from typing import Tuple, Any, Optional
 
 from gpt_interface import LLMInterface
 from utils.os_utils import (
@@ -300,7 +300,8 @@ class MissionPlanner:
         self.ltl_valid = False
 
     # TODO stream response
-    def run(self, prompt: str) -> None:
+    def run(self, prompt: str) -> Optional[str]:
+        """Plan a mission; return the XML path, or None if it did not pass every check."""
         ret: bool = False
         file_xml_out = None
         self.reset()
@@ -405,6 +406,15 @@ class MissionPlanner:
         self.gpt.reset_context(self.gpt.initial_context_length)
         if self.ltl:
             self.pml_gpt.reset_context(self.pml_gpt.initial_context_length)
+
+        if not ret:
+            # Retries ran out before the plan passed every check (schema and,
+            # with LTL enabled, SPIN + arbiter + trail). Never hand it out.
+            self.logger.error(
+                "Mission failed verification after %d retries; not returning a plan.",
+                self.retry,
+            )
+            return None
 
         return file_xml_out
 

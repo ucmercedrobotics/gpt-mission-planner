@@ -1,8 +1,8 @@
 """Tests for detecting whether SPIN and Spot are installed.
 
-An image built without ENABLE_VERIFICATION=true has neither, and the default
-config still turns verification on. The planner has to refuse to start rather
-than hand out unverified plans.
+An environment without them may still have verification turned on in its
+config. The planner has to refuse to start rather than hand out unverified
+plans.
 """
 
 import sys

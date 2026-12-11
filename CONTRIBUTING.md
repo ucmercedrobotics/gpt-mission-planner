@@ -38,7 +38,7 @@ make repo-init          # installs the pre-commit hooks and updates the submodul
 Make a `.env` file with your API keys, as the [README](README.md) describes. Then build the image and open a shell in the container:
 
 ```bash
-make build-image        # add ENABLE_VERIFICATION=true to build SPIN and Spot for formal verification
+make build-image        # includes SPIN and Spot for formal verification
 make bash
 ```
 

@@ -10,8 +10,6 @@ CACHE_DIR ?= ./logs/.cache
 # set PLATFORM to linux/arm64 on silicon mac, otherwise linux/amd64
 ARCH := $(shell uname -m)
 PLATFORM := linux/amd64
-ENABLE_VERIFICATION ?= false
-BUILD_SPOT ?= true
 ifneq (,$(filter $(ARCH),arm64 aarch64))
 	PLATFORM := linux/arm64
 endif
@@ -24,15 +22,11 @@ repo-init:
 push:
 	docker buildx build --push \
 	--platform linux/arm64,linux/amd64 \
-	--build-arg ENABLE_VERIFICATION=true \
-	--build-arg BUILD_SPOT=$(BUILD_SPOT) \
 	. -t ${IMAGE} --target ${TARGET}
 
 build-image:
 	docker build \
 		--platform=$(PLATFORM) \
-		--build-arg ENABLE_VERIFICATION=$(ENABLE_VERIFICATION) \
-		--build-arg BUILD_SPOT=$(BUILD_SPOT) \
 		. -t ${IMAGE} --target ${TARGET}
 
 bash:
@@ -52,7 +46,7 @@ bash:
 		/bin/bash
 
 shell:
-	CONTAINER_PS=$(shell docker ps -aq --filter ancestor=${IMAGE}) && \
+	CONTAINER_PS=$(shell docker ps -q --filter ancestor=${IMAGE}) && \
 	docker exec -it $${CONTAINER_PS} bash
 
 run:
@@ -65,7 +59,8 @@ server:
 	nc -lk 172.17.0.1 12346 > test.bin
 
 prod:
-	docker run --rm -d \
+	@docker rm gpt-mission-planner >/dev/null 2>&1 || true
+	docker run -d --name gpt-mission-planner \
 		--platform=$(PLATFORM) \
 		-v ./logs:/gpt-mission-planner/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \

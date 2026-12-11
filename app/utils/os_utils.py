@@ -27,7 +27,7 @@ def execute_shell_cmd(command: list) -> Tuple[int, str]:
 def missing_verification_tools(spin_path: str) -> list[str]:
     """Names of the formal verification tools this environment lacks.
 
-    SPIN and Spot are only in images built with ENABLE_VERIFICATION=true.
+    SPIN and Spot are in the Docker image; other environments may lack them.
     """
     missing: list[str] = []
     if not spin_path or shutil.which(spin_path) is None:
@@ -46,8 +46,8 @@ def require_verification_tools(spin_path: str) -> None:
     if missing:
         raise RuntimeError(
             f"planner.validation.ltl_enabled is true but {' and '.join(missing)} "
-            f"{'is' if len(missing) == 1 else 'are'} not installed. Build the image "
-            "with ENABLE_VERIFICATION=true, or set ltl_enabled: false."
+            f"{'is' if len(missing) == 1 else 'are'} not installed. Install them "
+            "(the Docker image has both), or set ltl_enabled: false."
         )
 
 

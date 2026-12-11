@@ -51,7 +51,7 @@ this folder.
 | Key | Type | Description |
 | --- | --- | --- |
 | `lint_xml` | bool | Validate the generated mission XML against the schemas in `mission.schema_paths`. The web app can override this per request. |
-| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `promela_template` and `spin_path`, and an image built with `ENABLE_VERIFICATION=true`. |
+| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `promela_template` and `spin_path`. The Docker image includes SPIN and Spot. |
 
 ### `planner.formal_verification`
 

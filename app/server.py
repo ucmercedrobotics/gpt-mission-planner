@@ -801,6 +801,35 @@ def delete_missions(payload: dict = Body(default={})):  # type: ignore
     return {"deleted": deleted, "missing": missing}
 
 
+def _send_to_tcp_target(
+    data: dict[str, Any], xml_path: str, payload: Any, mission_id: str
+) -> dict[str, Any]:
+    """Send to the host/port the request names (manual target, no robot online)."""
+    tcp_host = data.get("tcpHost") or network_cfg.get("host", "127.0.0.1")
+    tcp_port = int(data.get("tcpPort") or network_cfg.get("port", 12345))
+    send_error = None
+    nic = NetworkInterface(logger, tcp_host, tcp_port)
+    try:
+        nic.init_socket()
+        nic.send_file(xml_path, payload)
+        ack = nic.recv_ack()
+        if ack is not None and not ack.get("accepted", False):
+            send_error = ack.get("error") or "Robot rejected the mission."
+    except OSError as exc:
+        logger.warning("TCP send failed: %s", exc)
+        send_error = str(exc)
+    finally:
+        nic.close_socket()
+    return {
+        "robot_id": f"{tcp_host}:{tcp_port}",
+        "outcome": "unreachable" if send_error else "dispatched",
+        "host": tcp_host,
+        "port": tcp_port,
+        "mission_id": mission_id,
+        "error": send_error,
+    }
+
+
 @app.post("/generate")
 async def generate(request: str = Form(...), file: UploadFile = File(None)):
     async def _generate():
@@ -1020,7 +1049,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         fleet_payload = None
         plan_files: list[tuple[str, str]] = []
 
-        if fleet_robots:
+        if len(fleet_robots) > 1:
             logger.info(
                 "Planning across %d robot(s): %s",
                 len(fleet_robots),
@@ -1106,38 +1135,24 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 visit_points_payload = _build_visit_points(tree_points, move_ids)
 
             mission = planner_mission_payload(mp, mission_id)
+            payload = frame2_payload(tree_points, mission)
 
-            tcp_host = data.get("tcpHost") or network_cfg.get("host", "127.0.0.1")
-            tcp_port_raw = data.get("tcpPort") or network_cfg.get("port", 12345)
-            tcp_port = int(tcp_port_raw)
-            send_error = None
-            nic = NetworkInterface(logger, tcp_host, tcp_port)
-            try:
-                nic.init_socket()
-                nic.send_file(file_xml_out, frame2_payload(tree_points, mission))
-                ack = nic.recv_ack()
-                if ack is not None and not ack.get("accepted", False):
-                    send_error = ack.get("error") or "Robot rejected the mission."
-            except OSError as exc:
-                logger.warning("TCP send failed: %s", exc)
-                send_error = str(exc)
-            finally:
-                nic.close_socket()
+            if len(fleet_robots) == 1:
+                # one robot online: send the verified mission to its endpoint
+                dispatch = fleet_dispatcher.dispatch_one(
+                    fleet_robots[0], file_xml_out, mission_id, payload
+                )
+                dispatch_payload = dispatch.model_dump(mode="json")
+            else:
+                dispatch_payload = _send_to_tcp_target(
+                    data, file_xml_out, payload, mission_id
+                )
 
             # Previously a failed send was logged and the UI still reported
             # success; surface it instead.
             fleet_payload = {
                 "plans": [],
-                "dispatch": [
-                    {
-                        "robot_id": f"{tcp_host}:{tcp_port}",
-                        "outcome": "unreachable" if send_error else "dispatched",
-                        "host": tcp_host,
-                        "port": tcp_port,
-                        "mission_id": mission_id,
-                        "error": send_error,
-                    }
-                ],
+                "dispatch": [dispatch_payload],
                 "failures": {},
                 "unassignedReason": None,
             }

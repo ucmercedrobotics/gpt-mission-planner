@@ -304,7 +304,8 @@ class MissionPlanner:
     def set_schema_paths(self, schema_paths: list[str]) -> None:
         """Re-point the session at a different set of schemas.
 
-        Called when fleet membership changes between missions. Deduplicated,
+        Called when fleet membership changes between missions, and to plan a
+        verified mission for the one robot that is online. Deduplicated,
         because two robots on the same platform must not put two copies of the
         same XSD into the prompt.
         """
@@ -314,6 +315,19 @@ class MissionPlanner:
         self.logger.info("Planning against schemas: %s", ", ".join(deduped))
         self.schema_paths = deduped
         self.gpt.init_context(self.schema_paths, self.context_files, self.context_vars)
+        if self.ltl:
+            # SPIN's action pool and the LTL agent follow the schemas too
+            from promela_compiler import PromelaCompiler
+
+            self.promela = PromelaCompiler(
+                schema_actions(self.schema_paths), self.logger
+            )
+            self.pml_gpt.init_promela_context(
+                self.schema_paths,
+                self.promela.get_promela_template(),
+                self.context_files,
+                self.context_vars,
+            )
 
     def reset(self) -> None:
         self.retry = 0

@@ -159,11 +159,16 @@ def main(config: str):
         mp_input = input("Enter the specifications for your mission plan: ")
 
         robots = eligible_robots(registry, fleet_cfg) if registry else []
-        if robots:
+        if len(robots) > 1:
             _run_fleet_mission(mp, robots, registry, dispatcher, mp_input, logger)
             continue
 
-        if fleet_cfg.enabled:
+        # One robot online: a normal single-robot mission, verified when LTL is
+        # on, planned against its schema and sent to its own endpoint.
+        robot = robots[0] if robots else None
+        if robot is not None:
+            mp.set_schema_paths([schema_path(robot.schema_name)])
+        elif fleet_cfg.enabled:
             logger.warning(
                 "No robots have reported in; falling back to %s:%s from network.tcp",
                 network_cfg["host"],
@@ -184,9 +189,14 @@ def main(config: str):
         # same id format as the web app
         mission_id = f"{int(time.time())}_{uuid.uuid4().hex[:8]}"
         mission = planner_mission_payload(mp, mission_id)
+        payload = frame2_payload(tree_points, mission)
+        if robot is not None:
+            # the dispatcher logs the outcome
+            dispatcher.dispatch_one(robot, file_xml_out, mission_id, payload)
+            continue
         try:
             nic.init_socket()
-            nic.send_file(file_xml_out, frame2_payload(tree_points, mission))
+            nic.send_file(file_xml_out, payload)
             ack = nic.recv_ack()
             if ack is not None and not ack.get("accepted", False):
                 logger.error("Robot rejected the mission: %s", ack.get("error"))

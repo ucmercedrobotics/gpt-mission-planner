@@ -65,3 +65,26 @@ def test_real_schema_has_its_actions():
 def test_compiler_mtype_is_the_schema_actions():
     compiler = PromelaCompiler(["MoveTo", "Sample"], None)
     assert compiler.get_promela_template().startswith("mtype = { MoveTo, Sample };")
+
+
+def test_planner_follows_the_robot_schema():
+    """One robot online: SPIN's actions and the LTL agent follow its schema."""
+    import logging
+    from unittest.mock import MagicMock
+
+    from mission_planner import MissionPlanner
+
+    mp = object.__new__(MissionPlanner)
+    mp.logger = logging.getLogger("test")
+    mp.schema_paths = ["schemas/other.xsd"]
+    mp.context_files, mp.context_vars = [], None
+    mp.ltl = True
+    mp.gpt, mp.pml_gpt = MagicMock(), MagicMock()
+
+    amiga = str(REPO_ROOT / "schemas/amiga_btcpp.xsd")
+    mp.set_schema_paths([amiga])
+
+    assert "MeasureCO2" in mp.promela.actions
+    args = mp.pml_gpt.init_promela_context.call_args.args
+    assert args[0] == [amiga]
+    assert "MeasureCO2" in args[1]  # the LTL agent's mtype list

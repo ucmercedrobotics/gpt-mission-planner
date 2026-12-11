@@ -230,7 +230,9 @@ key is unchanged.
 ### The goal spec (single-robot missions)
 
 When formal verification is on, a single-robot mission carries the verified LTL goal spec in
-`mission` instead of the fleet fields. It says **what** the mission must achieve, not the route, so a
+`mission` instead of the fleet fields. That includes a fleet with exactly one eligible robot: the
+planner then plans one verified mission for that robot's schema and sends it to its `bt_endpoint`.
+Fleet missions over two or more robots are not verified and carry no spec. It says **what** the mission must achieve, not the route, so a
 replan that takes a different route can still be checked against it.
 
 ```json

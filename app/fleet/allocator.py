@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from context import load_template
 from fleet.models import AllocationPlan, Assignment
 from fleet.registry import RobotRecord
+from utils.log_utils import block
 
 DEFAULT_ALLOCATION_RETRIES = 3
 
@@ -239,17 +240,16 @@ class FleetAllocator:
         last_error = "Allocation was never attempted."
         for attempt in range(self.max_retries):
             response = gpt.ask_gpt(prompt, True)
-            self.logger.debug("Allocation response: %s", response)
             try:
                 plan = AllocationPlan.model_validate(_extract_json(response))
                 self._check_plan(plan, valid_ids)
             except (ValueError, ValidationError) as exc:
                 last_error = str(exc)
                 self.logger.warning(
-                    "Allocation attempt %d/%d rejected: %s",
-                    attempt + 1,
-                    self.max_retries,
-                    last_error,
+                    block(
+                        f"Allocation attempt {attempt + 1}/{self.max_retries} rejected",
+                        last_error,
+                    )
                 )
                 # Same feedback loop the XML path uses: hand the error back and
                 # let the model correct itself.

@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 
 from lxml import etree
 
-from app.xml_types import AttributeTags, ControlTags, ActionTags
+from app.xml_types import AttributeTags
 
 # Compiling an XSD is not cheap, and multi-robot planning validates every
 # candidate schema on every retry. Keyed by (path, mtime) so edits to the
@@ -106,24 +106,27 @@ def validate_any(
     return False, None, error
 
 
-def count_xml_tasks(xml_mp: str):
-    # Parse the XML file
-    root: etree._Element = etree.fromstring(xml_mp)
-    task_count: int = 0
+XS_NS = "{http://www.w3.org/2001/XMLSchema}"
 
-    # we're parsing before validation, so be careful
-    bt: etree._Element = root.find(ControlTags.BehaviorTree)
 
-    fallback: etree._Element = (
-        bt.findall(".//" + ControlTags.Fallback) if bt is not None else None
-    )
+def schema_actions(schema_paths: list[str]) -> list[str]:
+    """The actions of the given BT.CPP schemas, in order, without duplicates.
 
-    # count Conditionals only under Fallbacks
-    for fb in fallback:
-        task_count += len(fb.findall(ControlTags.Sequence))
-
-    # count Actions
-    for a in ActionTags:
-        task_count += len(root.findall(".//" + a))
-
-    return task_count
+    A schema lists its actions as the elements of an `xs:group` named
+    `ActionGroup`. Commented-out actions are skipped.
+    """
+    actions: list[str] = []
+    for path in schema_paths:
+        with open(path, "rb") as schema_file:
+            root = etree.XML(schema_file.read())
+        group = root.find(f"{XS_NS}group[@name='ActionGroup']")
+        if group is None:
+            raise ValueError(
+                f"Schema '{path}' has no <xs:group name=\"ActionGroup\">. Formal "
+                "verification needs a BT.CPP schema that lists its actions in that group."
+            )
+        actions.extend(el.get("name") for el in group.iter(f"{XS_NS}element"))
+    actions = list(dict.fromkeys(a for a in actions if a))
+    if not actions:
+        raise ValueError(f"No actions found in the schemas: {', '.join(schema_paths)}")
+    return actions

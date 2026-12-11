@@ -16,8 +16,10 @@ from utils.os_utils import (
 from utils.xml_utils import (
     parse_code,
     validate_any,
-    count_xml_tasks,
+    schema_actions,
 )
+from utils.spot_utils import duplicate_task_names
+from utils.log_utils import block
 from orchards.tree_placement_generator import TreePlacementGenerator
 from fleet.schema_index import schema_path
 
@@ -106,7 +108,6 @@ class MissionPlannerConfig:
     max_tokens: int
     reasoning_effort: str
     ltl: bool
-    promela_template_path: str
     spin_path: str
     log_directory: str
     model_routing: ModelRoutingConfig
@@ -157,6 +158,8 @@ class MissionPlanner:
         self.max_retries: int = self.config.max_retries
         # retry count, managed globally to track all failures
         self.retry: int = -1
+        # verified goal spec of the last successful run() (LTL only), for the robot
+        self.mission_spec: dict[str, Any] | None = None
         model_routing = self.config.model_routing
         selected_model: str = model_routing.model
         selected_api_base: str | None = model_routing.api_base
@@ -194,6 +197,7 @@ class MissionPlanner:
             self.config.max_tokens,
             reasoning_effort=self.config.reasoning_effort,
             api_base=selected_api_base,
+            name="mission",
         )
         self.gpt.init_context(self.schema_paths, self.context_files, self.context_vars)
         # Fleet allocation gets its own session. The mission session's system
@@ -207,6 +211,7 @@ class MissionPlanner:
             reasoning_effort=self.config.reasoning_effort,
             context_template="fleet_allocator",
             api_base=selected_api_base,
+            name="allocator",
         )
         self.allocator_gpt.init_context([], self.context_files, self.context_vars)
         # init Promela compiler
@@ -228,6 +233,7 @@ class MissionPlanner:
                 self.config.max_tokens,
                 reasoning_effort=self.config.reasoning_effort,
                 api_base=selected_api_base,
+                name="ltl",
             )
             # LLM arbiter, substitute for human verification
             if not self.human_review:
@@ -240,10 +246,12 @@ class MissionPlanner:
                 reasoning_effort=self.config.reasoning_effort,
                 context_template="verification_agent",
                 api_base=selected_api_base,
+                name="arbiter",
             )
             # object for compiling Promela from XML
+            # its action pool is read from the schemas' ActionGroup
             self.promela: PromelaCompiler = PromelaCompiler(
-                self.config.promela_template_path, self.logger
+                schema_actions(self.schema_paths), self.logger
             )
             # setup context to give to formal verification agent.
             # NOTE: only schemas and template used for now
@@ -311,6 +319,7 @@ class MissionPlanner:
         self.retry = 0
         self.xml_valid = False
         self.ltl_valid = False
+        self.mission_spec = None
 
     # TODO stream response
     def run(self, prompt: str) -> Optional[str]:
@@ -322,34 +331,50 @@ class MissionPlanner:
         xml_input: str = prompt
         ltl_input: str = prompt
         while not ret and self.retry < self.max_retries:
+            self.logger.info(
+                "──── Attempt %d/%d ────", self.retry + 1, self.max_retries
+            )
             # first ask of XML and LTL
             if not self.xml_valid:
                 try:
-                    ret, xml_out, xml_task_count = self._generate_xml(
-                        xml_input, self.ltl, self.lint_xml
-                    )
+                    ret, xml_out = self._generate_xml(xml_input, self.lint_xml)
                 except Exception as e:
-                    self.logger.debug(f"Error generating XML: {e}")
+                    self.logger.warning(block("XML generation raised an error", e))
                     ret = False
                     xml_input = str(e)
                     self.retry += 1
                     continue
                 if not ret:
-                    self.logger.debug(f"XML generation failed: {xml_out}")
                     xml_input = xml_out
+                    self.retry += 1
+                    continue
+                # goal tasks are found by name, by the verifier and by the robot
+                duplicates = duplicate_task_names(xml_out)
+                if duplicates:
+                    xml_input = (
+                        "Every task in the XML must have a unique name. These names "
+                        "are used more than once: " + ", ".join(duplicates)
+                    )
+                    self.logger.warning(
+                        "XML rejected: duplicate task names: %s", ", ".join(duplicates)
+                    )
+                    ret = False
                     self.retry += 1
                     continue
                 # store file for logs
                 file_xml_out = write_out_file(self.log_directory, xml_out)
-                self.logger.debug(f"Wrote out temp XML file: {file_xml_out}")
                 file_payload_out = self._capture_payload(xml_out)
-                self.logger.debug(f"Wrote out full payload capture: {file_payload_out}")
+                self.logger.debug(
+                    "Saved XML to %s (payload capture: %s)",
+                    file_xml_out,
+                    file_payload_out,
+                )
                 self.xml_valid = True
             if not self.ltl_valid and self.ltl:
                 try:
-                    macros, ltl_out, ltl_task_count = self._generate_ltl(ltl_input)
+                    macros, ltl_out = self._generate_ltl(ltl_input)
                 except Exception as e:
-                    self.logger.debug(str(e))
+                    self.logger.warning(block("LTL generation raised an error", e))
                     ret = False
                     ltl_input = str(e)
                     self.retry += 1
@@ -358,47 +383,41 @@ class MissionPlanner:
 
             # if we're formally verifying
             if self.ltl:
-                from utils.spot_utils import rename_ltl_macros
+                from utils.spot_utils import match_macros
 
-                # preliminary check, but can be improved to be more thorough
-                if ltl_task_count != xml_task_count:
-                    more_less: str = (
-                        "more" if ltl_task_count > xml_task_count else "less"
-                    )
-                    reconsider: str = (
-                        f"You have generated {abs(ltl_task_count - xml_task_count)} {more_less} tasks in your mission than your planning agent counterpart. \
-                            Please reconsider how the mission can be interpreted and reformulate, if possible."
-                    )
-                    # NOTE: for now we'll assume XML is correct and LTL is wrong
-                    # xml_input = reconsider
-                    self.xml_valid = True
-                    ltl_input = reconsider
-                    self.ltl_valid = False
-                    self.retry += 1
-                    self.logger.warning(
-                        f"Task count mismatch: {xml_task_count} != {ltl_task_count}"
-                    )
-                    ret = False
-                    continue
-
-                self.logger.info("Generating Promela from mission...")
+                self.logger.info("Compiling XML mission to Promela")
                 # from the mission output, create an XML tree
                 self.promela.init_xml_tree(xml_out)
                 # generate promela string that defines mission/system
                 promela_string: str = self.promela.parse_code()
-                # rename variables in LTL macros to match those used in XML/tasks
-                macros = rename_ltl_macros(
-                    self.promela.get_task_names(), self.promela.get_globals(), macros
+                # point each goal macro at the XML task of the same name
+                match = match_macros(
+                    macros, xml_out, self.promela.get_globals(), ltl_out
                 )
+                if not match.ok:
+                    xml_input = match.feedback()
+                    self.logger.warning(
+                        block("LTL goals do not match XML tasks", xml_input)
+                    )
+                    self.xml_valid = False
+                    self.retry += 1
+                    ret = False
+                    continue
+                matched_macros: str = match.macros
+                matched_ltl: str = match.ltl
+                # the arbiter's runs must use the same macro names
+                self.aut = self._convert_to_spot(matched_ltl)
 
                 # checking syntax of LTL since promela is manually created
-                ret, err = self._formal_verification(promela_string, macros, ltl_out)
+                ret, err = self._formal_verification(
+                    promela_string, matched_macros, matched_ltl
+                )
                 if not ret:
                     self.retry += 1
                     self.pml_gpt.add_context(err)
                     continue
                 # does Arbiter LLM or the human agree?
-                ret, err = self._spot_verification(prompt, macros)
+                ret, err = self._spot_verification(prompt, matched_macros)
                 if not ret:
                     self.retry += 1
                     self.pml_gpt.add_context(
@@ -415,6 +434,12 @@ class MissionPlanner:
                     # we assume that if claude or human passed the ltl, it's the XML
                     self.xml_valid = False
                     continue
+                self.mission_spec = {
+                    "ltl_macros": matched_macros,
+                    "ltl": matched_ltl.strip(),
+                }
+            elif ret:
+                self.logger.info("XML plan accepted (formal verification disabled)")
 
         # clear before new query
         self.gpt.reset_context(self.gpt.initial_context_length)
@@ -425,11 +450,14 @@ class MissionPlanner:
             # Retries ran out before the plan passed every check (schema and,
             # with LTL enabled, SPIN + arbiter + trail). Never hand it out.
             self.logger.error(
-                "Mission failed verification after %d retries; not returning a plan.",
+                "Mission failed verification after %d attempts; not returning a plan.",
                 self.retry,
             )
             return None
 
+        self.logger.info(
+            "Mission plan ready after %d attempt(s): %s", self.retry + 1, file_xml_out
+        )
         return file_xml_out
 
     def run_fleet(self, prompt: str, robots: list, mission_id: str) -> Any:
@@ -483,18 +511,16 @@ class MissionPlanner:
             if not ok:
                 failures[assignment.robot_id] = xml_out
                 self.logger.error(
-                    "Giving up on a plan for %s: %s", assignment.robot_id, xml_out
+                    block(f"Giving up on a plan for {assignment.robot_id}", xml_out)
                 )
                 continue
 
             file_xml_out = write_out_file(self.log_directory, xml_out)
-            self.logger.debug(
-                "Wrote out temp XML file for %s: %s", assignment.robot_id, file_xml_out
-            )
             file_payload_out = self._capture_payload(xml_out)
             self.logger.debug(
-                "Wrote out full payload capture for %s: %s",
+                "Saved XML for %s to %s (payload capture: %s)",
                 assignment.robot_id,
+                file_xml_out,
                 file_payload_out,
             )
             plans.append(
@@ -538,13 +564,11 @@ class MissionPlanner:
         last_error = "Generation was never attempted."
         for attempt in range(self.max_retries):
             try:
-                ok, xml_out, _ = self._generate_xml(
-                    prompt, False, self.lint_xml, expected_schema
-                )
+                ok, xml_out = self._generate_xml(prompt, self.lint_xml, expected_schema)
             except Exception as exc:
                 last_error = str(exc)
-                self.logger.debug(
-                    "Error generating XML for %s: %s", robot.robot_id, last_error
+                self.logger.warning(
+                    block(f"XML generation for {robot.robot_id} raised an error", exc)
                 )
                 prompt = last_error
                 continue
@@ -555,7 +579,7 @@ class MissionPlanner:
             # _generate_xml puts the validation error in xml_out on failure.
             last_error = xml_out
             self.logger.warning(
-                "Plan for %s failed validation (attempt %d/%d)",
+                "Plan for %s failed validation (attempt %d/%d), retrying",
                 robot.robot_id,
                 attempt + 1,
                 self.max_retries,
@@ -567,49 +591,36 @@ class MissionPlanner:
     def _generate_xml(
         self,
         prompt: str,
-        count: bool = False,
         validate: bool = True,
         expected_schema: str | None = None,
-    ) -> Tuple[bool, str, int]:
-        task_count: int = 0
-        ret: bool = True
+    ) -> Tuple[bool, str]:
         # generate XML mission
+        self.logger.info("Generating XML mission plan")
         xml_out: str | None = self.gpt.ask_gpt(prompt, True)
-        self.logger.debug(xml_out)
         xml: str = parse_code(xml_out)
         if not validate:
-            return True, xml, task_count
+            return True, xml
 
         ret, e = self._lint_xml(xml, expected_schema)
         if not ret:
-            xml = e
-            self.logger.warning(f"Failure to lint XML: {e}")
-        else:
-            self.logger.debug(f"Successfully linted XML...")
-            if count:
-                self.logger.debug(f"Counting XML tasks...")
-                task_count = count_xml_tasks(xml)
+            self.logger.warning(block("XML rejected", e))
+            return False, e
 
-        return ret, xml, task_count
+        return True, xml
 
-    def _generate_ltl(self, prompt: str) -> Tuple[str, str, int]:
-        from utils.spot_utils import count_ltl_tasks
-
-        task_count: int = 0
+    def _generate_ltl(self, prompt: str) -> Tuple[str, str]:
         # use second GPT agent to generate LTL
+        self.logger.info("Generating LTL specification")
         ltl_out: str | None = self.pml_gpt.ask_gpt(prompt, True)
         macros: str = parse_code(ltl_out, "promela")
         # parse out LTL statement
         ltl: str = parse_code(ltl_out, "ltl")
-        self.logger.debug(f"Generated Promela macros: {macros}")
-
-        self.logger.debug(f"Generated LTL: {ltl}")
+        self.logger.info(block("LTL", ltl.strip()))
 
         # ask SPOT/Claude to generate automata for arbiter
         self.aut = self._convert_to_spot(ltl)
-        task_count = count_ltl_tasks(self.aut)
 
-        return macros, ltl, task_count
+        return macros, ltl
 
     def _convert_to_spot(self, ltl: str) -> Any:
         import spot
@@ -639,11 +650,6 @@ class MissionPlanner:
         self.last_matched_schema = matched
 
         if ret and expected_schema is not None and matched != expected_schema:
-            self.logger.error(
-                "Plan validated against %s but was generated for a robot running %s",
-                matched,
-                expected_schema,
-            )
             return False, (
                 f"This mission plan validates against '{matched}', but it must be written for "
                 f"the robot's own platform, whose schema is '{expected_schema}'. "
@@ -653,12 +659,8 @@ class MissionPlanner:
 
         # check if we have a valid XML
         if ret:
-            self.logger.info("Successful XML mission plan generation...")
-            self.logger.debug(f"Validated against schema: {matched}")
+            self.logger.info("XML valid against %s", matched)
         else:
-            self.logger.error(
-                f"Unable to generate mission plan from your prompt... error: {e}"
-            )
             e = "Error received while validating against schema: " + e
 
         return ret, e
@@ -668,16 +670,13 @@ class MissionPlanner:
     ) -> Tuple[bool, str]:
         ret: bool = False
 
-        self.logger.info("Performing formal verification of LTL mission plan...")
+        self.logger.info("Running SPIN verification")
         # generates the LTL and verifies it with SPIN; retry enabled
         ret, e = self._ltl_validation(promela_string, macros, ltl_out)
         if ret:
-            self.logger.info("Successful LTL mission plan generation...")
-            self.logger.debug(f"Promela description in file {self.promela_path}.")
+            self.logger.info("SPIN ran cleanly (model: %s)", self.promela_path)
         else:
-            self.logger.error(
-                "Failed to validate mission... Please see Promela error above."
-            )
+            self.logger.warning(block("SPIN rejected the Promela model", e))
 
         return ret, e
 
@@ -690,8 +689,7 @@ class MissionPlanner:
 
         macros = init_state_macro(macros)
         ltl_out = add_init_state(ltl_out)
-        self.logger.debug(f"Promela macros: {macros}")
-        self.logger.debug(f"Promela LTL: {ltl_out}")
+        self.logger.debug(block("Promela macros", macros))
 
         # append to promela file
         new_promela_string: str = promela_string + "\n" + macros + "\n" + ltl_out
@@ -702,9 +700,7 @@ class MissionPlanner:
             [self.spin_path, "-search", "-a", "-O2", self.promela_path]
         )
         # if you didn't get an error from validation step, no more retries
-        if cli_ret != 0:
-            self.logger.error(f"Failed to execute spin command with syntax error: {e}")
-        else:
+        if cli_ret == 0:
             ret = True
 
         return ret, e
@@ -724,7 +720,7 @@ class MissionPlanner:
             while True:
                 resp: str = (
                     input(
-                        f"Here are {self.example_runs} example executions of your mission: "
+                        f"Here are {self.example_runs} example executions of your mission:\n"
                         + runs_str
                         + "\nNote, these are just several possible runs. \n\nType y/n."
                     )
@@ -733,12 +729,12 @@ class MissionPlanner:
                 )
 
                 if resp == "y":
-                    self.logger.info("Mission proceeding...")
+                    self.logger.info("Human reviewer approved the example runs")
                     ret = True
                     break
                 elif resp == "n":
                     self.logger.info(
-                        "Conflict between mission and validator... Let's try again."
+                        "Human reviewer rejected the example runs; retrying"
                     )
                     break
         else:
@@ -746,7 +742,7 @@ class MissionPlanner:
                 'Please answer this with one word: "Yes" or "No". \
                 Here is a mission plan request along with examples of how this mission would be carried out. \
                 In your opinion, would you say that ALL of these examples are faithful to requested mission? \
-                Don\'t concern yourself with low-level details (such as task parameters), just make sure action sequence is correct. \
+                Don\'t concern yourself with low-level details (such as task parameters), just make sure that every goal, required order and forbidden action in the request is present, and that nothing else is required. \
                 Mission request: \n'
                 + mission_query
                 + "\nContext:\n"
@@ -756,21 +752,20 @@ class MissionPlanner:
                 + "\nExample runs:\n"
                 + runs_str
             )
-            self.logger.debug(f"Asking Arbiter: {ask}")
+            self.logger.info(
+                block(f"Asking arbiter to review {len(runs)} example runs", runs_str)
+            )
             acceptance = self.verification_checker.ask_gpt(ask, True)
             assert isinstance(acceptance, str)
 
-            self.logger.debug(f"Arbiter says {acceptance}")
-
             if "yes" in acceptance.lower():
-                self.logger.info("Arbiter approves. Mission proceeding...")
+                self.logger.info("Arbiter approved the example runs")
                 ret = True
             else:
-                self.logger.warning(f"Arbiter disapproves. See example runs: {runs}")
                 e = self.verification_checker.ask_gpt(
                     "Can you explain why you disagree?"
                 )
-                self.logger.debug(str(e))
+                self.logger.warning(block("Arbiter rejected the example runs", e))
 
             self.verification_checker.reset_context(
                 self.verification_checker.initial_context_length
@@ -796,15 +791,17 @@ class MissionPlanner:
                 [self.spin_path, "-t", self.promela_path]
             )
             if cli_ret != 0:
-                self.logger.error(
-                    f"Failed to execute trail file... Unable to get trace: {trail_out}"
+                self.logger.error(block("Could not replay SPIN trail", trail_out))
+            else:
+                self.logger.warning(
+                    "SPIN found a counterexample (trail: %s.trail); "
+                    "regenerating XML",
+                    self.promela_path,
                 )
+                self.logger.debug(block("SPIN trail", trail_out, max_lines=60))
             e = (
                 "We converted this XML mission to Promela and ran it through SPIN. Failure occured in SPIN validation output. Generate a new XML mission: \n"
                 + trail_out
-            )
-            self.logger.debug(
-                "Retrying after failing to pass formal validation step..."
             )
             ret = False
 

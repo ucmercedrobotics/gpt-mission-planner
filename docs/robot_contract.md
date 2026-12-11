@@ -152,7 +152,7 @@ comes from you.
 
 ```
 PLANNER -> ROBOT   [uint32 BE len][ XML behavior tree                   ]
-PLANNER -> ROBOT   [uint32 BE len][ JSON tree points + mission metadata ]   (omitted if no orchard)
+PLANNER -> ROBOT   [uint32 BE len][ JSON tree points + mission metadata ]   (omitted if no orchard and no spec)
                    -- planner half-closes its write side here --
 ROBOT   -> PLANNER [uint32 BE len][ JSON ack                            ]
 ```
@@ -169,7 +169,8 @@ Lengths are 4-byte big-endian unsigned ints. XML is raw bytes; JSON is UTF-8.
 | 4 (optional) | `json_payload` | `json_length` bytes | UTF-8 JSON compact tree payload with aisle-indexed entrances |
 | 5 (optional) | `ack_length` + `ack_payload` | 4 bytes + N | **Robot → planner.** UTF-8 JSON acknowledgement |
 
-- If no tree points are sent, only fields 1–2 are transmitted.
+- If there are no tree points and no goal spec, only fields 1–2 are transmitted. With a goal spec
+  but no orchard, frame 2 is sent with `"trees": []`.
 - Compact payloads use minimal tree fields (`tree_index,row,col,lat,lon`) and publish aisle
   entrances separately via `aisle_entrances` + `aisle_to_entrance_indices`. (These were called
   `row_entrances` / `row_to_entrance_indices` before aisle-based traversal landed.)
@@ -225,6 +226,30 @@ key is unchanged.
 - `fleet` is advisory — it names the zones other robots own so you can stay out of them.
 - Echo `mission_id` back in your ack, and report it as `current_mission_id` in heartbeats while you
   execute. That is what closes the loop for the operator.
+
+### The goal spec (single-robot missions)
+
+When formal verification is on, a single-robot mission carries the verified LTL goal spec in
+`mission` instead of the fleet fields. It says **what** the mission must achieve, not the route, so a
+replan that takes a different route can still be checked against it.
+
+```json
+"mission": {
+  "mission_id": "1765400000_a3f1c9d2",
+  "ltl_macros": "#define sample_tree_12_done (sample_tree_12.action.actionType == SampleLeaf)\n#define visit_tree_4_done (visit_tree_4.action.actionType == MoveToTreeID)",
+  "ltl": "ltl mission { <> sample_tree_12_done && <> visit_tree_4_done }",
+  "goal_tasks": ["sample_tree_12", "visit_tree_4"],
+  "ltl_sha256": "..."
+}
+```
+
+- `goal_tasks` are the `name` attributes of the behavior-tree tasks that achieve the goals. Task
+  names in the tree are unique. A replan must keep these tasks; the other tasks are route.
+- `ltl_macros` defines one atomic proposition per goal: true once the named task has run with that
+  action type. `ltl` is the SPIN formula over those propositions. A goal that the request forbids
+  and the plan does not contain is defined as `(0)`, never true.
+- `ltl_sha256` is the sha256 of `ltl_macros + "\n" + ltl`.
+- A resend of the same mission sends the same spec.
 
 ---
 

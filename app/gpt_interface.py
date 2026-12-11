@@ -8,6 +8,7 @@ from litellm import completion
 
 from context import load_template
 from utils.os_utils import read_file
+from utils.log_utils import TRACE, block
 
 litellm.drop_params = True
 
@@ -20,10 +21,13 @@ class LLMInterface:
         model: str = "openai:gpt-4o",
         max_tokens: int = 2000,
         reasoning_effort: str | None = "high",
-        context_template: str = "tfr_2026",
+        context_template: str = "iros_2027",
         api_base: str | None = None,
+        name: str | None = None,
     ):
         self.logger: logging.Logger = logger
+        # label for log lines, so it's clear which agent is talking
+        self.name: str = name or context_template
         # max number of tokens that GPT will respond with, almost 1:1 with words to token
         self.max_tokens: int = max_tokens
         # loading in secret API token from your env file
@@ -89,7 +93,7 @@ class LLMInterface:
                 "content": load_template(
                     "verification_agent",
                     {
-                        "schema": schemas,
+                        "schemas": schemas,
                         "promela_template": promela_template,
                         "context_files": context_files_content,
                     },
@@ -117,17 +121,29 @@ class LLMInterface:
         message: list = self.context.copy()
         message.append({"role": "user", "content": prompt})
 
-        if self.logger.isEnabledFor(logging.DEBUG):
+        if self.logger.isEnabledFor(TRACE):
             payload = {
                 "model": self.model,
                 "messages": message,
                 **self.reasoning_params,
                 "max_tokens": self.max_tokens,
             }
-            self.logger.debug(
-                "LLM request payload: %s",
-                json.dumps(payload, ensure_ascii=False, indent=2),
+            self.logger.log(
+                TRACE,
+                block(
+                    f"[{self.name}] full LLM request payload",
+                    json.dumps(payload, ensure_ascii=False, indent=2),
+                ),
             )
+        self.logger.debug(
+            block(
+                f"[{self.name}] → {self.model} "
+                f"({len(message)} messages in context), prompt",
+                prompt,
+                max_lines=25,
+            )
+        )
+        start = time.monotonic()
 
         while not answered:
             try:
@@ -140,10 +156,18 @@ class LLMInterface:
                 )
                 answered = True
             except litellm.exceptions.RateLimitError as e:
-                self.logger.warning(f"Rate limit error: {e}")
+                self.logger.warning(
+                    "[%s] Rate limited, retrying in 1s: %s", self.name, e
+                )
                 time.sleep(1)  # wait before retrying
 
         response: str | None = cmp.choices[0].message.content
+        self.logger.debug(
+            block(
+                f"[{self.name}] ← response ({time.monotonic() - start:.1f}s)",
+                response,
+            )
+        )
 
         if add_context:
             self.add_context(prompt, response)

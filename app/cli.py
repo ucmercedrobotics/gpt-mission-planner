@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ from fleet.config import build_registry, eligible_robots, load_fleet_config
 from fleet.dispatcher import FleetDispatcher
 from fleet.schema_index import schema_path
 from fleet.service import start_fleet_service
+from utils.log_utils import setup_logging
+from utils.mission_spec import frame2_payload, planner_mission_payload
 from utils.os_utils import require_verification_tools
 
 
@@ -52,7 +55,6 @@ def main(config: str):
     context_vars: dict | None = None
 
     ltl: bool = bool(validation_cfg.get("ltl_enabled", False))
-    pml_template_path: str = str(verification_cfg.get("promela_template", ""))
     spin_path: str = str(verification_cfg.get("spin_path", ""))
     human_review: bool = bool(verification_cfg.get("human_review", False))
     example_runs: int = int(verification_cfg.get("example_runs", 5))
@@ -66,14 +68,7 @@ def main(config: str):
     try:
         # configure logger
         logging_level = str(config_yaml["logging"]["level"])
-        logging.basicConfig(level=logging._nameToLevel[logging_level])
-        # OpenAI loggers turned off completely.
-        logging.getLogger("openai").setLevel(logging.CRITICAL)
-        logging.getLogger("anthropic").setLevel(logging.CRITICAL)
-        logging.getLogger("LiteLLM").setLevel(logging.CRITICAL)
-        logging.getLogger("httpx").setLevel(logging.CRITICAL)
-        logging.getLogger("httpcore").setLevel(logging.CRITICAL)
-        logger: logging.Logger = logging.getLogger()
+        logger: logging.Logger = setup_logging(logging_level)
 
         farm_polygon = None
         farm_cfg = mission_cfg.get("farm", {})
@@ -115,7 +110,7 @@ def main(config: str):
                 "No farm polygon found. Assuming we're not dealing with an orchard grid..."
             )
 
-        if ltl and not (pml_template_path and spin_path):
+        if ltl and not spin_path:
             ltl = False
             logger.warning(
                 "No spin configuration found. Proceeding without formal verification..."
@@ -129,7 +124,6 @@ def main(config: str):
             max_tokens=int(generation_cfg["max_tokens"]),
             reasoning_effort=str(generation_cfg.get("reasoning_effort", "high")),
             ltl=ltl,
-            promela_template_path=pml_template_path,
             spin_path=spin_path,
             human_review=human_review,
             example_runs=example_runs,
@@ -183,13 +177,16 @@ def main(config: str):
             )
             continue
 
-        # Send XML and tree points if available
+        # Send XML, plus tree points and the goal spec if available
         tree_points = (
             mp.tree_points if hasattr(mp, "tree_points") and mp.tree_points else None
         )
+        # same id format as the web app
+        mission_id = f"{int(time.time())}_{uuid.uuid4().hex[:8]}"
+        mission = planner_mission_payload(mp, mission_id)
         try:
             nic.init_socket()
-            nic.send_file(file_xml_out, tree_points)
+            nic.send_file(file_xml_out, frame2_payload(tree_points, mission))
             ack = nic.recv_ack()
             if ack is not None and not ack.get("accepted", False):
                 logger.error("Robot rejected the mission: %s", ack.get("error"))

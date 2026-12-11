@@ -3,7 +3,19 @@ import sys
 
 from lxml import etree
 
-from xml_types import ControlTags, ActionTags, ConditionalTags
+from xml_types import ControlTags, ConditionalTags
+
+# Promela types of the model; the action pool comes from the robot's schema(s)
+PROMELA_TYPES: str = """mtype = {{ {actions} }}; // actions of the robot's schema
+
+typedef Action {{
+    mtype actionType; // type of action
+}};
+
+typedef Task {{
+    Action action;
+}};
+"""
 
 SENSOR_FN: str = """
 proctype select_{}() {{
@@ -18,9 +30,10 @@ proctype select_{}() {{
 
 
 class PromelaCompiler:
-    def __init__(self, promela_template: str, logger: logging.Logger):
-        # TODO: abstract these hardcodes away to something that parses the XSD
-        self.set_promela_template(promela_template)
+    def __init__(self, actions: list[str], logger: logging.Logger):
+        # every element of the schema's ActionGroup is a task in the model
+        self.actions: set[str] = set(actions)
+        self.promela_template: str = PROMELA_TYPES.format(actions=", ".join(actions))
         self.logger: logging.Logger = logger
         # this is to be given to LLM to match syntax with object names in PML
         self.task_names: str = ""
@@ -57,15 +70,12 @@ class PromelaCompiler:
         promela_code += self.task_names
         promela_code += "\n"
         promela_code += "".join(global_list)
-        promela_code += "\ninit {\n    atomic {\n"
+        # no `atomic`: the LTL may order goals, so SPIN must see each task's step
+        promela_code += "\ninit {\n    {\n"
         promela_code += "".join(execution_calls)
         promela_code += "\n    }\n}"
 
         return promela_code
-
-    def set_promela_template(self, promela_template_path: str) -> None:
-        with open(promela_template_path, "r") as file:
-            self.promela_template: str = file.read()
 
     def get_promela_template(self) -> str:
         return self.promela_template
@@ -117,7 +127,7 @@ class PromelaCompiler:
                 self._define_tree(t, task_defs, execution_calls, indent)
             elif t.tag == ControlTags.Parallel:
                 pass  # TODO
-            elif t.tag in ActionTags.__dict__.values():
+            elif t.tag in self.actions:
                 if t.get("name") is not None:
                     task_defs.append("Task " + t.get("name") + ";\n")
                     execution_calls.append(
@@ -173,10 +183,10 @@ def main():
     logger: logging.Logger = logging.getLogger(__name__)
     logging.basicConfig(level=logging.DEBUG)
 
-    pc: PromelaCompiler = PromelaCompiler(
-        "app/resources/context/formal_verification/promela_template.txt", logger
-    )
-    # this should be the path to the XML mission file
+    from utils.xml_utils import schema_actions
+
+    # usage: promela_compiler.py <mission.xml> <schema.xsd>
+    pc: PromelaCompiler = PromelaCompiler(schema_actions([sys.argv[2]]), logger)
     with open(sys.argv[1]) as fp:
         xml: str = fp.read()
 

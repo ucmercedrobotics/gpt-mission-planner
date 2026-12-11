@@ -28,6 +28,14 @@ from fleet.config import build_registry, eligible_robots, load_fleet_config
 from fleet.dispatcher import FleetDispatcher
 from fleet.schema_index import schema_path
 from fleet.service import robot_views, start_fleet_service
+from utils.log_utils import setup_logging
+from utils.mission_spec import (
+    frame2_payload,
+    mission_spec_payload,
+    planner_mission_payload,
+    read_mission_spec,
+    write_mission_spec,
+)
 from utils.os_utils import require_verification_tools
 
 load_dotenv()
@@ -35,7 +43,7 @@ load_dotenv()
 host = os.getenv("HOST", "127.0.0.1")
 port = int(os.getenv("PORT", 8002))
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("INFO")
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -141,8 +149,7 @@ if farm_polygon_from_file:
     farm_cfg["polygon"] = farm_polygon_from_file
 
 logging_level = config_yaml.get("logging", {}).get("level", "INFO")
-logging.getLogger().setLevel(logging._nameToLevel.get(logging_level, logging.INFO))
-logger.setLevel(logging._nameToLevel.get(logging_level, logging.INFO))
+setup_logging(logging_level)
 
 app = FastAPI()
 
@@ -652,6 +659,9 @@ def send_mission(
         except Exception as exc:
             logger.warning("Failed reading tree points for %s: %s", mission_id, exc)
 
+    spec = read_mission_spec(mission_dir / f"{mission_id}_ltl.pml")
+    mission = mission_spec_payload(mission_id, *spec) if spec else None
+
     allocation_path = mission_dir / f"{mission_id}_allocation.json"
     if fleet_registry is not None and allocation_path.exists():
         dispatch = _resend_fleet_mission(
@@ -673,7 +683,7 @@ def send_mission(
         nic = NetworkInterface(logger, tcp_host, tcp_port)
         try:
             nic.init_socket()
-            nic.send_file(str(xml_path), tree_points)
+            nic.send_file(str(xml_path), frame2_payload(tree_points, mission))
             ack = nic.recv_ack()
         finally:
             nic.close_socket()
@@ -773,6 +783,7 @@ def delete_missions(payload: dict = Body(default={})):  # type: ignore
             mission_dir / f"{mission_id}_request.json",
             mission_dir / f"{mission_id}_result.xml",
             mission_dir / f"{mission_id}_tree_points.json",
+            mission_dir / f"{mission_id}_ltl.pml",
         ]
         removed_any = False
         for file_path in files:
@@ -795,7 +806,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
     async def _generate():
         now = time.time()
         data = json.loads(request)
-        print("data:", data)
+        logger.debug("Generate request: %s", json.dumps(data, ensure_ascii=False))
         text = data.get("text")
         log_entry = {
             "timestamp": now,
@@ -854,7 +865,6 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         request_farm_polygon = mission_cfg.get("farm", {}).get("polygon")
 
         ltl: bool = bool(validation_cfg.get("ltl_enabled", False))
-        pml_template_path: str = str(verification_cfg.get("promela_template", ""))
         spin_path: str = str(verification_cfg.get("spin_path", ""))
         example_runs: int = int(verification_cfg.get("example_runs", 5))
         if verification_cfg.get("human_review", False):
@@ -950,7 +960,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 )
 
             lint_xml = data.get("lintXml", validation_cfg.get("lint_xml", True))
-            if ltl and not (pml_template_path and spin_path):
+            if ltl and not spin_path:
                 ltl = False
                 logger.warning(
                     "No spin configuration found. Proceeding without formal verification..."
@@ -985,7 +995,6 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 max_tokens=int(generation_cfg["max_tokens"]),
                 reasoning_effort=str(generation_cfg.get("reasoning_effort", "high")),
                 ltl=ltl,
-                promela_template_path=pml_template_path,
                 spin_path=spin_path,
                 example_runs=example_runs,
                 log_directory=mission_cfg["log_directory"],
@@ -1007,6 +1016,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         tree_points = (
             mp.tree_points if hasattr(mp, "tree_points") and mp.tree_points else None
         )
+        mission = None
         fleet_payload = None
         plan_files: list[tuple[str, str]] = []
 
@@ -1095,6 +1105,8 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 move_ids = _extract_move_to_tree_ids(result)
                 visit_points_payload = _build_visit_points(tree_points, move_ids)
 
+            mission = planner_mission_payload(mp, mission_id)
+
             tcp_host = data.get("tcpHost") or network_cfg.get("host", "127.0.0.1")
             tcp_port_raw = data.get("tcpPort") or network_cfg.get("port", 12345)
             tcp_port = int(tcp_port_raw)
@@ -1102,7 +1114,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             nic = NetworkInterface(logger, tcp_host, tcp_port)
             try:
                 nic.init_socket()
-                nic.send_file(file_xml_out, tree_points)
+                nic.send_file(file_xml_out, frame2_payload(tree_points, mission))
                 ack = nic.recv_ack()
                 if ack is not None and not ack.get("accepted", False):
                     send_error = ack.get("error") or "Robot rejected the mission."
@@ -1171,6 +1183,10 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                         indent=2,
                     )
                 allocation_file = allocation_path.name
+
+            # the goal spec, so that a resend sends the same one
+            if mission is not None:
+                write_mission_spec(mission_dir / f"{mission_id}_ltl.pml", mission)
 
             tree_path = None
             if tree_points is not None:

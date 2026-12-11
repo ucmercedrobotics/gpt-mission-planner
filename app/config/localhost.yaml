@@ -14,7 +14,6 @@ planner:
     lint_xml: true
     ltl_enabled: true
   formal_verification:
-    promela_template: "app/resources/context/formal_verification/promela_template.txt"
     spin_path: "spin"
     human_review: false
     example_runs: 5
@@ -22,7 +21,7 @@ planner:
 llm:
   routing:
     mode: online
-    online_model: "openai/gpt-5.6-terra"
+    online_model: "openai/gpt-6.2-sol"
     offline_model: "hosted_vllm/openai/gpt-oss-120b"
     ltl:
       online_model: "anthropic/claude-opus-5-5"
@@ -35,7 +34,7 @@ llm:
     offline_api_base: "http://172.17.0.1:8000/v1"
 
 mission:
-  log_directory: "./app/gpt_outputs/icra2027"
+  log_directory: "./app/gpt_outputs/iros2027"
   schema_paths:
     - "schemas/amiga_btcpp.xsd"
   context_files:

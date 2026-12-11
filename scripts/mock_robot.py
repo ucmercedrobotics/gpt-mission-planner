@@ -204,7 +204,13 @@ class MissionHandler(socketserver.BaseRequestHandler):
         mission_id = mission.get("mission_id")
 
         logger.info("--- mission %s ---", mission_id or "(no id)")
-        if mission:
+        if mission.get("ltl"):
+            # single-robot send with a verified goal spec
+            logger.info("  goal tasks: %s", mission.get("goal_tasks"))
+            logger.info("  ltl sha256: %s", mission.get("ltl_sha256"))
+            logger.info("  ltl macros:\n%s", mission.get("ltl_macros"))
+            logger.info("  ltl:        %s", mission.get("ltl"))
+        elif mission:
             logger.info("  for robot:  %s", mission.get("robot_id"))
             logger.info("  aisles:     %s", mission.get("assigned_aisles"))
             trees = mission.get("assigned_tree_indices") or []

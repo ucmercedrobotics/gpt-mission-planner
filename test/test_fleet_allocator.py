@@ -304,3 +304,85 @@ def test_mixed_schemas_reach_the_prompt(logger):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# --- allocator session ------------------------------------------------------
+
+
+def test_allocator_session_asks_for_json_not_xml(logger, tmp_path):
+    """The allocator's system prompt must not inherit the mission prompt's XML rule.
+
+    Regression: allocation used to run on the mission session, whose system
+    prompt demands a single XML code block, and real models answered every
+    allocation turn in XML.
+    """
+    from gpt_interface import LLMInterface
+
+    site = tmp_path / "site.txt"
+    site.write_text("ORCHARD-CONTEXT-MARKER")
+    session = LLMInterface(logger, "", context_template="fleet_allocator")
+    session.init_context([], [str(site)])
+
+    system = session.context[0]
+    assert system["role"] == "system"
+    assert "JSON" in system["content"]
+    assert "XML markdown code block" not in system["content"]
+    # Site context still reaches the allocator, so missions that name places work.
+    assert "ORCHARD-CONTEXT-MARKER" in system["content"]
+
+
+class XmlOnlyGPT:
+    """A mission session that, like real models under tfr_2026, only speaks XML."""
+
+    initial_context_length = 1
+
+    def ask_gpt(self, prompt, add_context=False):
+        return "```xml\n<root/>\n```"
+
+    def reset_context(self, context_count):
+        pass
+
+
+class RecordingSession(FakeGPT):
+    initial_context_length = 1
+
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.resets = []
+
+    def reset_context(self, context_count):
+        self.resets.append(context_count)
+
+
+def test_run_fleet_allocates_on_its_own_session(logger, tmp_path):
+    from mission_planner import MissionPlanner
+
+    allocation = json.dumps(
+        {
+            "assignments": [
+                {"robot_id": "amiga-01", "sub_mission": "Sample rows 1-2."},
+                {"robot_id": "amiga-02", "sub_mission": "Sample rows 3-4."},
+            ]
+        }
+    )
+    mp = MissionPlanner.__new__(MissionPlanner)
+    mp.logger = logger
+    mp.ltl = False
+    mp.max_retries = 3
+    mp.tree_points = None
+    mp.log_directory = str(tmp_path)
+    mp.last_matched_schema = None
+    mp.gpt = XmlOnlyGPT()
+    mp.allocator_gpt = RecordingSession([allocation])
+    mp._generate_for_robot = lambda assignment, robot, schema: (True, "<root/>")
+
+    result = mp.run_fleet(
+        "Sample all trees.",
+        [make_robot("amiga-01"), make_robot("amiga-02")],
+        "mission-1",
+    )
+
+    assert [p.robot_id for p in result.plans] == ["amiga-01", "amiga-02"]
+    assert len(mp.allocator_gpt.prompts) == 1
+    # The allocator session is cleared so the next mission starts clean.
+    assert mp.allocator_gpt.resets == [1]

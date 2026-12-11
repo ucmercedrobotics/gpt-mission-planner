@@ -196,6 +196,19 @@ class MissionPlanner:
             api_base=selected_api_base,
         )
         self.gpt.init_context(self.schema_paths, self.context_files, self.context_vars)
+        # Fleet allocation gets its own session. The mission session's system
+        # prompt demands a single XML code block, which models follow over a
+        # user turn asking for JSON, so allocation must not run on it.
+        self.allocator_gpt: LLMInterface = LLMInterface(
+            self.logger,
+            self.config.token_path,
+            selected_model,
+            self.config.max_tokens,
+            reasoning_effort=self.config.reasoning_effort,
+            context_template="fleet_allocator",
+            api_base=selected_api_base,
+        )
+        self.allocator_gpt.init_context([], self.context_files, self.context_vars)
         # init Promela compiler
         self.ltl: bool = self.config.ltl
         if self.ltl:
@@ -421,12 +434,15 @@ class MissionPlanner:
     def run_fleet(self, prompt: str, robots: list, mission_id: str) -> Any:
         """Plan one mission across several robots.
 
-        Runs as a sequence of turns on a single LLM session: the expensive
-        prefix (system prompt, the deduplicated schemas, the orchard map) is
-        already in `self.gpt` from __init__, so allocation and each robot's
-        plan are cheap follow-ups. Because context accumulates, each robot's
-        turn can see the plans written for the robots before it, which is what
-        keeps them from covering the same ground.
+        Allocation runs on its own session (`self.allocator_gpt`), whose
+        system prompt asks for JSON; the mission session's system prompt
+        demands XML, and models follow it over a user turn asking for JSON.
+        Each robot's plan then runs as a sequence of turns on the mission
+        session: the expensive prefix (system prompt, the deduplicated schemas,
+        the orchard map) is already in `self.gpt` from __init__, so they are
+        cheap follow-ups. Because context accumulates, each robot's turn can
+        see the plans written for the robots before it, which is what keeps
+        them from covering the same ground.
 
         A validation failure retries only that robot's turn -- one robot's bad
         plan does not throw away the fleet's work.
@@ -443,7 +459,13 @@ class MissionPlanner:
 
         by_id = {r.robot_id: r for r in robots}
         allocator = FleetAllocator(self.logger, max_retries=self.max_retries)
-        allocation = allocator.allocate(self.gpt, prompt, robots, self.tree_points)
+        try:
+            allocation = allocator.allocate(
+                self.allocator_gpt, prompt, robots, self.tree_points
+            )
+        finally:
+            # Each mission's allocation starts from the bare system prompt.
+            self.allocator_gpt.reset_context(self.allocator_gpt.initial_context_length)
 
         plans: list[RobotPlan] = []
         failures: dict[str, str] = {}

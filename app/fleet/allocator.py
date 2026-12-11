@@ -24,9 +24,9 @@ DEFAULT_ALLOCATION_RETRIES = 3
 def orchard_summary(tree_points: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     """Compact geometry description for the allocation prompt.
 
-    Deliberately excludes the per-tree coordinates -- the full map is already in
-    the system context, and repeating ~30KB of it in a user turn would undo the
-    schema dedupe savings.
+    Deliberately excludes the per-tree coordinates -- the allocator session's
+    system prompt already carries the site context files, and repeating ~30KB
+    of the map in a user turn would only add cost.
     """
     if not tree_points:
         return None
@@ -191,8 +191,10 @@ class FleetAllocator:
     ) -> AllocationPlan:
         """Ask the model to divide `mission_text` across `robots`.
 
-        `gpt` is the shared LLMInterface, so this runs as a turn on the session
-        that already holds the schemas and orchard context.
+        `gpt` must be a session dedicated to allocation (see the
+        `fleet_allocator` system prompt), never the mission session: that one's
+        system prompt demands XML, and models answer in XML even when this turn
+        asks for JSON.
         """
         if not robots:
             return AllocationPlan(
@@ -224,7 +226,7 @@ class FleetAllocator:
         valid_ids = {r.robot_id for r in robots}
 
         prompt = load_template(
-            "fleet_allocation",
+            "orchard_fleet",
             {
                 "mission": mission_text,
                 "robots": roster,

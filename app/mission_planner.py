@@ -337,6 +337,7 @@ class MissionPlanner:
                 if not ret:
                     self.logger.debug(f"XML generation failed: {xml_out}")
                     xml_input = xml_out
+                    self.retry += 1
                     continue
                 # store file for logs
                 file_xml_out = write_out_file(self.log_directory, xml_out)

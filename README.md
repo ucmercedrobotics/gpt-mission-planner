@@ -85,14 +85,11 @@ docker tag ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.0.1 ghcr.io/ucmercedr
 **Local build.**
 
 ```bash
-make build-image                            # without formal verification
-make build-image ENABLE_VERIFICATION=true   # with SPIN and Spot (Spot is compiled from source, which is slow)
+make build-image   # with SPIN and Spot (Spot is compiled from source, which is slow)
 ```
 
-An image built without verification has no SPIN or Spot. The default configuration turns
-verification on, so with such an image the planner stops at startup with an error. Set
-`planner.validation.ltl_enabled: false` in [app/config/localhost.yaml](app/config/localhost.yaml)
-to run it without verification. Make this change before you run `make build-image`, because the
+To run without verification, set `planner.validation.ltl_enabled: false` in
+[app/config/localhost.yaml](app/config/localhost.yaml). Make this change before you run `make build-image`, because the
 image copies `app/`. With `make bash` or `make webapp`, the file from your clone is used, and you
 do not need to rebuild.
 

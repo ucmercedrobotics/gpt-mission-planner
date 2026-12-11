@@ -51,9 +51,6 @@ jobs:
           context: .
           target: prod
           platforms: ${{ matrix.platform }}
-          build-args: |
-            ENABLE_VERIFICATION=true
-            BUILD_SPOT=true
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}

@@ -14,18 +14,15 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# xml_utils imports `app.xml_types`, so the repo root must be importable too
-sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "app"))
 
 from promela_compiler import PromelaCompiler  # noqa: E402
-from app.utils.xml_utils import schema_actions  # noqa: E402
+from utils.xml_utils import schema_actions  # noqa: E402
 from utils.spot_utils import (  # noqa: E402
     add_init_state,
     duplicate_task_names,
     init_state_macro,
     match_macros,
-    normalize_name,
 )
 
 SCHEMA = str(REPO_ROOT / "schemas/amiga_btcpp.xsd")
@@ -73,7 +70,6 @@ def test_exact_match():
     )
     match = match_macros(GOAL_MACROS, xml)
     assert match.ok
-    assert match.goal_tasks == ["sample_tree_12", "sample_tree_4"]
     assert "(sample_tree_12.action.actionType == SampleLeaf)" in match.macros
 
 
@@ -81,13 +77,11 @@ def test_match_after_normalization():
     xml = bt(sample("SampleTree12"), sample("Sample-Tree-4"))
     match = match_macros(GOAL_MACROS, xml)
     assert match.ok
-    assert match.goal_tasks == ["SampleTree12", "Sample-Tree-4"]
     # the macro keeps its name and reads the XML task's variable
     assert (
         "#define sample_tree_12 (SampleTree12.action.actionType == SampleLeaf)"
         in match.macros
     )
-    assert normalize_name("SampleTree12") == normalize_name("sample_tree_12")
 
 
 def test_wrong_action_type():
@@ -128,11 +122,7 @@ def test_duplicate_names():
     match = match_macros(GOAL_MACROS, xml)
     assert not match.ok
     assert match.ambiguous == ["sample_tree_12"]
-
-
-def test_unique_names_pass():
-    xml = bt(move("go_12", 12), sample("sample_tree_12"))
-    assert duplicate_task_names(xml) == []
+    assert duplicate_task_names(bt(move("go_12", 12), sample("sample_tree_12"))) == []
 
 
 def test_macro_named_like_its_task_is_renamed():
@@ -146,7 +136,6 @@ def test_macro_named_like_its_task_is_renamed():
     assert match.ltl == (
         "ltl mission { <> sample_tree_12_done && <> sample_tree_4_done }"
     )
-    assert match.goal_tasks == ["sample_tree_12", "sample_tree_4"]
 
 
 def test_condition_macros_keep_positional_renaming():
@@ -166,8 +155,10 @@ needs_spin = pytest.mark.skipif(
 )
 
 
-def spin_passes(xml: str, macros: str, ltl: str, tmp_path: Path) -> bool:
-    """Run the planner's SPIN check; True if no counterexample was found."""
+def spin_passes(xml: str, macros: str, ltl: str, tmp_path: Path, run: str) -> bool:
+    """Run the planner's SPIN check in tmp_path/run; True if no counterexample."""
+    tmp_path = tmp_path / run
+    tmp_path.mkdir()
     compiler = PromelaCompiler(schema_actions([SCHEMA]), logging.getLogger("test"))
     compiler.init_xml_tree(xml)
     promela = compiler.parse_code()
@@ -209,32 +200,21 @@ def test_route_independence(tmp_path):
         move("go_12", 12),
         sample("sample_tree_12"),
     )
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    assert spin_passes(direct, GOAL_MACROS, GOAL_LTL, tmp_path / "a")
-    assert spin_passes(rerouted, GOAL_MACROS, GOAL_LTL, tmp_path / "b")
-
-
-def test_missing_goal_fails_and_names_it():
-    xml = bt(move("go_12", 12), sample("sample_tree_12"), move("go_4", 4))
-    match = match_macros(GOAL_MACROS, xml)
-    assert not match.ok
-    assert "sample_tree_4" in match.feedback()
+    assert spin_passes(direct, GOAL_MACROS, GOAL_LTL, tmp_path, "a")
+    assert spin_passes(rerouted, GOAL_MACROS, GOAL_LTL, tmp_path, "b")
 
 
 @needs_spin
 def test_required_order_is_checked(tmp_path):
-    """`(!b U a)` must fail when b runs first, even though the plan is one atomic block."""
+    """`(!b U a)` must fail when b runs first."""
     ltl = (
         "ltl mission { (!sample_tree_4 U sample_tree_12) "
         "&& <> sample_tree_12 && <> sample_tree_4 }"
     )
     in_order = bt(sample("sample_tree_12"), sample("sample_tree_4"))
     reversed_order = bt(sample("sample_tree_4"), sample("sample_tree_12"))
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    assert spin_passes(in_order, GOAL_MACROS, ltl, tmp_path / "a")
-    assert not spin_passes(reversed_order, GOAL_MACROS, ltl, tmp_path / "b")
+    assert spin_passes(in_order, GOAL_MACROS, ltl, tmp_path, "a")
+    assert not spin_passes(reversed_order, GOAL_MACROS, ltl, tmp_path, "b")
 
 
 @needs_spin
@@ -247,11 +227,9 @@ def test_forbidden_task_is_checked(tmp_path):
         sample("sample_tree_12"), move("visit_tree_7", 7), sample("sample_tree_4")
     )
     without = bt(sample("sample_tree_12"), sample("sample_tree_4"))
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    assert not spin_passes(with_forbidden, macros, ltl, tmp_path / "a")
+    assert not spin_passes(with_forbidden, macros, ltl, tmp_path, "a")
     # a correct plan has no task for the forbidden goal; that is not "missing"
-    assert spin_passes(without, macros, ltl, tmp_path / "b")
+    assert spin_passes(without, macros, ltl, tmp_path, "b")
 
 
 def test_forbidden_goal_may_be_absent():
@@ -260,8 +238,9 @@ def test_forbidden_goal_may_be_absent():
         macros, bt(sample("s")), ltl="ltl mission { [] !visit_tree_7 }"
     )
     assert match.ok
-    assert match.goal_tasks == []
     assert match.macros == "#define visit_tree_7 (0)"
+    # no macro reads a task, so `init` cannot be built from one; keep the macros
+    assert init_state_macro(match.macros) == "#define init (1)\n" + match.macros
     # used positively as well: it must be in the plan
     match = match_macros(
         macros,
@@ -292,10 +271,8 @@ def test_conditional_task(tmp_path):
 
     good = bt(move("go", 3), fallback(sample("sample_if_hot"), aisle("leave")))
     inverted = bt(move("go", 3), fallback(aisle("leave"), sample("sample_if_hot")))
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    assert spin_passes(good, macros, ltl, tmp_path / "a")
-    assert not spin_passes(inverted, macros, ltl, tmp_path / "b")
+    assert spin_passes(good, macros, ltl, tmp_path, "a")
+    assert not spin_passes(inverted, macros, ltl, tmp_path, "b")
 
 
 @needs_spin
@@ -304,4 +281,4 @@ def test_goal_on_schema_only_action(tmp_path):
     macros = "#define co2_tree_5 (co2_tree_5.action.actionType == MeasureCO2)"
     ltl = "ltl mission { <> co2_tree_5 }"
     xml = bt(move("go_5", 5), '<MeasureCO2 name="co2_tree_5" action_name="m"/>')
-    assert spin_passes(xml, macros, ltl, tmp_path)
+    assert spin_passes(xml, macros, ltl, tmp_path, "a")

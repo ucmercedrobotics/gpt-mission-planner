@@ -8,7 +8,6 @@ import uuid
 import yaml
 import mimetypes
 import subprocess
-import struct
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -18,7 +17,6 @@ from fastapi import FastAPI, File, UploadFile, Form, Body, Request
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from mission_planner import MissionPlanner, MissionPlannerConfig, ModelRoutingConfig
@@ -166,10 +164,6 @@ if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 
-class GenerateRequest(BaseModel):
-    text: str | None
-
-
 _whisper_model = None
 
 CONTENT_TYPE_EXTENSION_MAP: dict[str, str] = {
@@ -250,23 +244,6 @@ def _convert_to_mp3(source_path: str) -> str:
     return mp3_path
 
 
-def _read_length_prefixed_chunks(file_path: Path) -> list[bytes]:
-    chunks: list[bytes] = []
-    with open(file_path, "rb") as f:
-        while True:
-            header = f.read(4)
-            if len(header) < 4:
-                break
-            length = struct.unpack("!I", header)[0]
-            if length <= 0:
-                break
-            payload = f.read(length)
-            if len(payload) < length:
-                break
-            chunks.append(payload)
-    return chunks
-
-
 def _extract_move_to_tree_ids(xml_text: str) -> list[int]:
     try:
         root = ET.fromstring(xml_text)
@@ -341,51 +318,6 @@ def _build_visit_points(tree_points: Any, move_ids: list[int]) -> list[dict[str,
             }
         )
     return visit_points
-
-
-def _extract_tree_points_from_bin(
-    file_path: Path,
-) -> tuple[list[dict[str, float]], list[dict[str, Any]]]:
-    xml_text = None
-    tree_points = []
-    full_tree_points: list[dict[str, Any]] = []
-    for chunk in _read_length_prefixed_chunks(file_path):
-        try:
-            decoded = chunk.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-
-        try:
-            data = json.loads(decoded)
-        except json.JSONDecodeError:
-            if decoded.strip().startswith("<"):
-                xml_text = decoded
-            continue
-
-        if isinstance(data, dict) and isinstance(data.get("trees"), list):
-            points: list[dict[str, float]] = []
-            full_points: list[dict[str, Any]] = []
-            for item in data["trees"]:
-                if not isinstance(item, dict):
-                    continue
-                full_points.append(item)
-                if "lat" in item and "lon" in item:
-                    try:
-                        points.append(
-                            {"lat": float(item["lat"]), "lon": float(item["lon"])}
-                        )
-                    except (TypeError, ValueError):
-                        continue
-            if points:
-                tree_points = points
-                full_tree_points = full_points
-
-    visit_points: list[dict[str, Any]] = []
-    if xml_text and full_tree_points:
-        move_ids = _extract_move_to_tree_ids(xml_text)
-        visit_points = _build_visit_points(full_tree_points, move_ids)
-
-    return tree_points, visit_points
 
 
 def transcribe(path: str) -> str:
@@ -1042,9 +974,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         except yaml.YAMLError as exc:
             logger.error(f"Improper YAML config: {exc}")
 
-        tree_points = (
-            mp.tree_points if hasattr(mp, "tree_points") and mp.tree_points else None
-        )
+        tree_points = mp.tree_points or None
         mission = None
         fleet_payload = None
         plan_files: list[tuple[str, str]] = []

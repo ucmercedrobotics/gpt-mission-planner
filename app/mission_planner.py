@@ -33,8 +33,6 @@ class ModelRoutingConfig:
     model: str
     api_base: str | None = None
     auto_model_toggle: bool = False
-    cloud_model: str | None = None
-    cloud_api_base: str | None = None
     local_model: str | None = None
     local_api_base: str | None = None
     # optional LTL generation and arbiter overrides; fall back to model/local_model
@@ -136,15 +134,13 @@ class MissionPlanner:
         self.context_vars: dict | None = context_vars
         # tree placement generator init
         if tpg is not None:
-            self.tpg: TreePlacementGenerator = tpg
-            self.tree_points: dict[str, Any] = self.tpg.generate_tree_payload()
+            self.tree_points: dict[str, Any] = tpg.generate_tree_payload()
             if self.context_vars is not None:
                 self.context_vars["tree_points"] = self.tree_points
         else:
             self.logger.warning(
                 "No tree placement generator found. Assuming non-orchard environment..."
             )
-            self.tpg = None
             self.tree_points = {}
         # logging GPT output folder, make if not there
         self.log_directory: str = self.config.log_directory
@@ -168,10 +164,6 @@ class MissionPlanner:
         if model_routing.auto_model_toggle:
             is_online = self._internet_available()
             if is_online:
-                selected_model = model_routing.cloud_model or model_routing.model
-                selected_api_base = model_routing.cloud_api_base
-                selected_ltl_model = model_routing.ltl_model or selected_model
-                selected_arbiter_model = model_routing.arbiter_model or selected_model
                 self.logger.info(
                     "Internet reachable. Using cloud model '%s'", selected_model
                 )
@@ -232,6 +224,7 @@ class MissionPlanner:
                 selected_ltl_model,
                 self.config.max_tokens,
                 reasoning_effort=self.config.reasoning_effort,
+                context_template="verification_agent",
                 api_base=selected_api_base,
                 name="ltl",
             )
@@ -253,14 +246,7 @@ class MissionPlanner:
             self.promela: PromelaCompiler = PromelaCompiler(
                 schema_actions(self.schema_paths), self.logger
             )
-            # setup context to give to formal verification agent.
-            # NOTE: only schemas and template used for now
-            self.pml_gpt.init_promela_context(
-                self.schema_paths,
-                self.promela.get_promela_template(),
-                self.context_files,
-                self.context_vars,
-            )
+            self._init_ltl_context()
             # this string gets generated at a later time when promela is written out
             self.promela_path: str = ""
             # spin binary location
@@ -285,9 +271,6 @@ class MissionPlanner:
                 exc,
             )
             return False
-
-    def get_promela_output_path(self) -> str:
-        return self.promela_path
 
     def _capture_payload(self, xml_out: str) -> str:
         """Log the entire wire payload (XML + tree-points JSON), not just the XML.
@@ -322,12 +305,16 @@ class MissionPlanner:
             self.promela = PromelaCompiler(
                 schema_actions(self.schema_paths), self.logger
             )
-            self.pml_gpt.init_promela_context(
-                self.schema_paths,
-                self.promela.get_promela_template(),
-                self.context_files,
-                self.context_vars,
-            )
+            self._init_ltl_context()
+
+    def _init_ltl_context(self) -> None:
+        """The LTL agent sees the schemas and the Promela types of their actions."""
+        self.pml_gpt.init_context(
+            self.schema_paths,
+            self.context_files,
+            self.context_vars,
+            {"promela_template": self.promela.promela_template},
+        )
 
     def reset(self) -> None:
         self.retry = 0
@@ -393,7 +380,6 @@ class MissionPlanner:
                     ltl_input = str(e)
                     self.retry += 1
                     continue
-                self.ltl_valid = True
 
             # if we're formally verifying
             if self.ltl:
@@ -631,8 +617,9 @@ class MissionPlanner:
         ltl: str = parse_code(ltl_out, "ltl")
         self.logger.info(block("LTL", ltl.strip()))
 
-        # ask SPOT/Claude to generate automata for arbiter
-        self.aut = self._convert_to_spot(ltl)
+        # fail fast on a formula Spot cannot parse; the arbiter's automaton is
+        # built later, from the LTL with its macros matched to the XML
+        self._convert_to_spot(ltl)
 
         return macros, ltl
 
@@ -640,12 +627,7 @@ class MissionPlanner:
         import spot
         from utils.spot_utils import regex_spin_to_spot
 
-        """Custom Spot helper function for decoding LTL with error handling"""
-        spot_out: str = regex_spin_to_spot(ltl)
-
-        aut = spot.translate(spot_out)
-
-        return aut
+        return spot.translate(regex_spin_to_spot(ltl))
 
     def _lint_xml(
         self, xml_out: str, expected_schema: str | None = None
@@ -682,42 +664,22 @@ class MissionPlanner:
     def _formal_verification(
         self, promela_string: str, macros: str, ltl_out: str
     ) -> Tuple[bool, str]:
-        ret: bool = False
-
-        self.logger.info("Running SPIN verification")
-        # generates the LTL and verifies it with SPIN; retry enabled
-        ret, e = self._ltl_validation(promela_string, macros, ltl_out)
-        if ret:
-            self.logger.info("SPIN ran cleanly (model: %s)", self.promela_path)
-        else:
-            self.logger.warning(block("SPIN rejected the Promela model", e))
-
-        return ret, e
-
-    def _ltl_validation(
-        self, promela_string: str, macros: str, ltl_out: str
-    ) -> Tuple[bool, str]:
+        """Write the model with the LTL to a .pml and check that SPIN runs on it."""
         from utils.spot_utils import init_state_macro, add_init_state
 
-        ret: bool = False
-
+        self.logger.info("Running SPIN verification")
         macros = init_state_macro(macros)
-        ltl_out = add_init_state(ltl_out)
         self.logger.debug(block("Promela macros", macros))
-
-        # append to promela file
-        new_promela_string: str = promela_string + "\n" + macros + "\n" + ltl_out
-        # write pml system and LTL to file
-        self.promela_path = write_out_file(self.log_directory, new_promela_string)
-        # execute spin verification
+        model = promela_string + "\n" + macros + "\n" + add_init_state(ltl_out)
+        self.promela_path = write_out_file(self.log_directory, model)
         cli_ret, e = execute_shell_cmd(
             [self.spin_path, "-search", "-a", "-O2", self.promela_path]
         )
-        # if you didn't get an error from validation step, no more retries
-        if cli_ret == 0:
-            ret = True
-
-        return ret, e
+        if cli_ret != 0:
+            self.logger.warning(block("SPIN rejected the Promela model", e))
+            return False, e
+        self.logger.info("SPIN ran cleanly (model: %s)", self.promela_path)
+        return True, e
 
     def _spot_verification(self, mission_query: str, macros: str) -> Tuple[bool, str]:
         from utils.spot_utils import generate_accepting_run_string

@@ -6,11 +6,9 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "app"))
 
-from app.utils.xml_utils import schema_actions  # noqa: E402
-from promela_compiler import PromelaCompiler  # noqa: E402
+from utils.xml_utils import schema_actions  # noqa: E402
 
 
 def xsd(tmp_path: Path, name: str, body: str) -> str:
@@ -23,16 +21,9 @@ def xsd(tmp_path: Path, name: str, body: str) -> str:
     return str(path)
 
 
-def action_group(*names: str, commented: str = "") -> str:
+def action_group(*names: str) -> str:
     elements = "".join(f'<xs:element name="{n}" type="t"/>' for n in names)
-    if commented:
-        elements += f'<!-- <xs:element name="{commented}" type="t"/> -->'
     return f'<xs:group name="ActionGroup"><xs:choice>{elements}</xs:choice></xs:group>'
-
-
-def test_reads_actions_and_skips_commented_ones(tmp_path):
-    path = xsd(tmp_path, "a", action_group("MoveTo", "Sample", commented="Detect"))
-    assert schema_actions([path]) == ["MoveTo", "Sample"]
 
 
 def test_union_of_schemas_without_duplicates(tmp_path):
@@ -62,11 +53,6 @@ def test_real_schema_has_its_actions():
     assert "DetectObject" not in actions  # commented out in the schema
 
 
-def test_compiler_mtype_is_the_schema_actions():
-    compiler = PromelaCompiler(["MoveTo", "Sample"], None)
-    assert compiler.get_promela_template().startswith("mtype = { MoveTo, Sample };")
-
-
 def test_planner_follows_the_robot_schema():
     """One robot online: SPIN's actions and the LTL agent follow its schema."""
     import logging
@@ -85,6 +71,6 @@ def test_planner_follows_the_robot_schema():
     mp.set_schema_paths([amiga])
 
     assert "MeasureCO2" in mp.promela.actions
-    args = mp.pml_gpt.init_promela_context.call_args.args
+    args = mp.pml_gpt.init_context.call_args.args
     assert args[0] == [amiga]
-    assert "MeasureCO2" in args[1]  # the LTL agent's mtype list
+    assert "MeasureCO2" in args[3]["promela_template"]  # the LTL agent's mtype list

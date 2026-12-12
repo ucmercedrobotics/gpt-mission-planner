@@ -6,35 +6,22 @@ from lxml import etree
 
 
 def regex_spin_to_spot(expression: str) -> str:
-    # --- Step 1: Strip 'ltl <label> {' and trailing '}' ---
-    expression = expression.strip()
-    expression = re.sub(r"^ltl\s+\w+\s*{", "", expression).strip()
-    expression = re.sub(r"}\s*$", "", expression).strip()
-
-    return expression
+    """The formula inside `ltl <label> { ... }`."""
+    expression = re.sub(r"^ltl\s+\w+\s*{", "", expression.strip()).strip()
+    return re.sub(r"}\s*$", "", expression).strip()
 
 
 def add_init_state(expression: str) -> str:
-    # --- Step 1: Strip 'ltl <label> {' and trailing '}' ---
-    expression = expression.strip()
-    expression = re.sub(r"^ltl\s+\w+\s*{", "", expression).strip()
-    expression = re.sub(r"}\s*$", "", expression).strip()
-
-    expression = f"init && X ({expression})"
-
-    return "ltl mission { " + expression + " }"
+    return f"ltl mission {{ init && X ({regex_spin_to_spot(expression)}) }}"
 
 
 def init_state_macro(macros: str) -> str:
-    # ensure that the initial state is defined in the LTL macros
-    updated_macros: str = ""
-    if "#define init" not in macros:
-        match = re.search(r"\(.*?==", macros)
-        if match is not None:
-            first_line = match.group(0)
-            init_macro = "#define init " + first_line + " 0)\n"
-            updated_macros = init_macro + macros
-    return updated_macros
+    """Prepend `#define init`: no task has run yet (true if no macro reads a task)."""
+    if "#define init" in macros:
+        return macros
+    match = re.search(r"\(.*?==", macros)
+    init = match.group(0) + " 0)" if match else "(1)"
+    return f"#define init {init}\n{macros}"
 
 
 def generate_accepting_run_string(aut) -> str:
@@ -110,8 +97,6 @@ class MacroMatch:
     macros: str = ""
     # the LTL, with macros renamed where they collided with a task name
     ltl: str = ""
-    # XML names of the tasks the LTL refers to, in order of first mention
-    goal_tasks: list[str] = field(default_factory=list)
     # goal names with no task of that name in the XML
     missing: list[str] = field(default_factory=list)
     # (goal name, expected action type, action type in the XML)
@@ -212,8 +197,6 @@ def match_macros(
         if actual != expected:
             result.wrong_type.append((goal, expected, actual))
             return term.group(0)
-        if name not in result.goal_tasks:
-            result.goal_tasks.append(name)
         return term.group(0).replace(goal, name, 1)
 
     lines = []

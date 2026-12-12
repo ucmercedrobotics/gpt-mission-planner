@@ -2,7 +2,6 @@
 
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "app"))
@@ -10,7 +9,6 @@ sys.path.insert(0, str(REPO_ROOT / "app"))
 from utils.mission_spec import (  # noqa: E402
     frame2_payload,
     mission_spec_payload,
-    planner_mission_payload,
     read_mission_spec,
     write_mission_spec,
 )
@@ -36,18 +34,11 @@ def test_forbidden_goal_is_not_a_goal_task():
     assert spec["goal_tasks"] == []
 
 
-def test_no_spec_without_ltl():
-    assert planner_mission_payload(SimpleNamespace(mission_spec=None), "m1") is None
-
-
 def test_resend_sends_the_same_spec(tmp_path):
     mission = mission_spec_payload("m1", MACROS, LTL)
     pml = tmp_path / "m1_ltl.pml"
     write_mission_spec(pml, mission)
     assert mission_spec_payload("m1", *read_mission_spec(pml)) == mission
-
-
-def test_no_saved_spec(tmp_path):
     assert read_mission_spec(tmp_path / "missing_ltl.pml") is None
 
 

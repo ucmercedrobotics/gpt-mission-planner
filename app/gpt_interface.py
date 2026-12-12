@@ -37,12 +37,9 @@ class LLMInterface:
         # context
         self.context: list = []
         self.initial_context_length: int = 0
-        # input template file provided when wanting spin verification
-        self.promela_template: str = ""
         self.context_template: str = context_template
         self.api_base: str | None = api_base
         # temperature is never sent: reasoning models reject or ignore it
-        self.reasoning: str | None = reasoning_effort
         self.reasoning_params: dict = {"reasoning_effort": reasoning_effort}
         if "anthropic" in self.model or "claude" in self.model:
             # litellm maps reasoning_effort to thinking.type.enabled, which newer
@@ -61,6 +58,7 @@ class LLMInterface:
         schema_paths: list[str],
         context_files: list[str],
         context_vars: dict | None = None,
+        template_vars: dict | None = None,
     ):
         context_files_content = [read_file(f, context_vars) for f in context_files]
         schemas = [{"path": f, "content": read_file(f)} for f in schema_paths]
@@ -70,32 +68,10 @@ class LLMInterface:
                 "role": "system",
                 "content": load_template(
                     self.context_template,
-                    {"schemas": schemas, "context_files": context_files_content},
-                ),
-            }
-        ]
-
-        self.initial_context_length = len(self.context)
-
-    def init_promela_context(
-        self,
-        schema_paths: list[str],
-        promela_template: str,
-        context_files: list[str],
-        context_vars: dict | None = None,
-    ):
-        context_files_content = [read_file(f, context_vars) for f in context_files]
-        schemas = [{"path": f, "content": read_file(f)} for f in schema_paths]
-
-        self.context = [
-            {
-                "role": "system",
-                "content": load_template(
-                    "verification_agent",
                     {
                         "schemas": schemas,
-                        "promela_template": promela_template,
                         "context_files": context_files_content,
+                        **(template_vars or {}),
                     },
                 ),
             }

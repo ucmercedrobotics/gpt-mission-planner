@@ -183,9 +183,7 @@ def main(config: str):
             continue
 
         # Send XML, plus tree points and the goal spec if available
-        tree_points = (
-            mp.tree_points if hasattr(mp, "tree_points") and mp.tree_points else None
-        )
+        tree_points = mp.tree_points or None
         # same id format as the web app
         mission_id = f"{int(time.time())}_{uuid.uuid4().hex[:8]}"
         mission = planner_mission_payload(mp, mission_id)

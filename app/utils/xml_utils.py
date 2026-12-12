@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 
 from lxml import etree
 
-from app.xml_types import AttributeTags
+from xml_types import AttributeTags
 
 # Compiling an XSD is not cheap, and multi-robot planning validates every
 # candidate schema on every retry. Keyed by (path, mtime) so edits to the

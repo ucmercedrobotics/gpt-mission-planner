@@ -113,15 +113,15 @@ def suggest_partition(
         blocks.append(current)
 
     partition = []
-    for block in blocks:
-        tree_indices = sorted(i for line in block for i in by_line[line])
+    for lines_group in blocks:
+        tree_indices = sorted(i for line in lines_group for i in by_line[line])
         # Interior lanes only: lane k runs between line k and line k+1.
-        aisles = [line for line in block[:-1]] if len(block) > 1 else []
+        aisles = [line for line in lines_group[:-1]] if len(lines_group) > 1 else []
         partition.append(
             {
                 "line_key": key,
-                "line_range": [block[0], block[-1]],
-                "lines": block,
+                "line_range": [lines_group[0], lines_group[-1]],
+                "lines": lines_group,
                 "aisles": aisles,
                 "tree_count": len(tree_indices),
                 "tree_index_range": (

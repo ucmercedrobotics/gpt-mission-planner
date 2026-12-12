@@ -10,12 +10,9 @@ from pathlib import Path
 
 import pytest
 
-# xml_utils imports `app.xml_types`, and `app/__init__.py` imports its siblings
-# by bare name, so both the repo root and app/ have to be importable.
-sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from app.utils.xml_utils import validate_any, validate_output
+from utils.xml_utils import validate_any, validate_output
 
 
 ROVER_XSD = """<?xml version="1.0" encoding="UTF-8"?>

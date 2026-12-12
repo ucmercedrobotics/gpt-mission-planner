@@ -14,7 +14,6 @@ planner:
     lint_xml: true
     ltl_enabled: false
   formal_verification:
-    promela_template: "app/resources/context/formal_verification/promela_template.txt"
     spin_path: "spin"
     human_review: false
     example_runs: 5

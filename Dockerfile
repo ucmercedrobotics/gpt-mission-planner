@@ -33,7 +33,7 @@ RUN apt -y update && DEBIAN_FRONTEND=noninteractive apt install -y \
 COPY --from=builder /usr/local /usr/local
 
 # SPOT package is installed into python3 folder, not python3.11
-ENV PYTHONPATH="/usr/lib/python3/dist-packages:/gpt-mission-planner/app"
+ENV PYTHONPATH="/usr/lib/python3/dist-packages:/gpt-mission-planner:/gpt-mission-planner/app"
 
 WORKDIR /gpt-mission-planner
 

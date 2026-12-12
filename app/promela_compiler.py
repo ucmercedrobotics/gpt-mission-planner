@@ -3,29 +3,27 @@ import sys
 
 from lxml import etree
 
-from xml_types import ControlTags, ActionTags, ConditionalTags
+from xml_types import ControlTags, ConditionalTags
 
-SENSOR_FN: str = """
-proctype select_{}() {{
-    d_step {{
-        int i;
-        select (i : {}..{});
-        {} = i;
-        printf("{}: %d\\n", {});
-    }}
-}}
+# Promela types of the model; the action pool comes from the robot's schema(s)
+PROMELA_TYPES: str = """mtype = {{ {actions} }}; // actions of the robot's schema
+
+typedef Action {{
+    mtype actionType; // type of action
+}};
+
+typedef Task {{
+    Action action;
+}};
 """
 
 
 class PromelaCompiler:
-    def __init__(self, promela_template: str, logger: logging.Logger):
-        # TODO: abstract these hardcodes away to something that parses the XSD
-        self.set_promela_template(promela_template)
+    def __init__(self, actions: list[str], logger: logging.Logger):
+        # every element of the schema's ActionGroup is a task in the model
+        self.actions: set[str] = set(actions)
+        self.promela_template: str = PROMELA_TYPES.format(actions=", ".join(actions))
         self.logger: logging.Logger = logger
-        # this is to be given to LLM to match syntax with object names in PML
-        self.task_names: str = ""
-        # keeping track of specific sensors used from list
-        self.sensors_used: list[str] = []
         self.globals_used: list[str] = []
         self.xml_comp_to_promela: dict = {
             "lt": "<",
@@ -43,44 +41,26 @@ class PromelaCompiler:
         promela_code: str = self.promela_template
         task_defs: list[str] = []
         execution_calls: list[str] = []
-        self.reset()
+        self.globals_used = []
 
         task_sequence: etree._Element = self.root.find("BehaviorTree").find("Sequence")
 
         self._define_tree(task_sequence, task_defs, execution_calls)
 
-        self.task_names = "".join(task_defs)
-        global_list: list[str] = [f"int {x};\n" for x in self.globals_used]
-
         # Concatenate task definitions and execution calls
         promela_code += "\n"
-        promela_code += self.task_names
+        promela_code += "".join(task_defs)
         promela_code += "\n"
-        promela_code += "".join(global_list)
-        promela_code += "\ninit {\n    atomic {\n"
+        promela_code += self.get_globals()
+        # no `atomic`: the LTL may order goals, so SPIN must see each task's step
+        promela_code += "\ninit {\n    {\n"
         promela_code += "".join(execution_calls)
         promela_code += "\n    }\n}"
 
         return promela_code
 
-    def set_promela_template(self, promela_template_path: str) -> None:
-        with open(promela_template_path, "r") as file:
-            self.promela_template: str = file.read()
-
-    def get_promela_template(self) -> str:
-        return self.promela_template
-
-    def get_task_names(self) -> str:
-        return self.task_names
-
     def get_globals(self) -> str:
         return "".join([f"int {g};\n" for g in self.globals_used])
-
-    def reset(self) -> None:
-        self.task_names = ""
-        # keeping track of specific sensors used from list
-        self.sensors_used = []
-        self.globals_used = []
 
     def _define_tree(
         self,
@@ -115,9 +95,7 @@ class PromelaCompiler:
             ):
                 # modeled as a single successful pass through children
                 self._define_tree(t, task_defs, execution_calls, indent)
-            elif t.tag == ControlTags.Parallel:
-                pass  # TODO
-            elif t.tag in ActionTags.__dict__.values():
+            elif t.tag in self.actions:
                 if t.get("name") is not None:
                     task_defs.append("Task " + t.get("name") + ";\n")
                     execution_calls.append(
@@ -138,7 +116,7 @@ class PromelaCompiler:
                             ),
                         )
                         execution_calls.append(f"{result[1:-1]} == 1 ->\n")
-                        self._add_global(result[1:-1])
+                        self.globals_used.append(result[1:-1])
                     continue
                 elif t.tag == ConditionalTags.CheckValue:
                     val: str = t.get("value")
@@ -159,24 +137,20 @@ class PromelaCompiler:
                         execution_calls.append(
                             f"{val[1:-1]} {self.xml_comp_to_promela[comp]} {threshold} ->\n"
                         )
-                        self._add_global(val[1:-1])
+                        self.globals_used.append(val[1:-1])
                     continue
             else:
                 self.logger.warning(f"Unknown tag in XML: {t.tag}")
-
-    def _add_global(self, action_type: str) -> str:
-        self.globals_used.append(action_type)
-        return action_type
 
 
 def main():
     logger: logging.Logger = logging.getLogger(__name__)
     logging.basicConfig(level=logging.DEBUG)
 
-    pc: PromelaCompiler = PromelaCompiler(
-        "app/resources/context/formal_verification/promela_template.txt", logger
-    )
-    # this should be the path to the XML mission file
+    from utils.xml_utils import schema_actions
+
+    # usage: promela_compiler.py <mission.xml> <schema.xsd>
+    pc: PromelaCompiler = PromelaCompiler(schema_actions([sys.argv[2]]), logger)
     with open(sys.argv[1]) as fp:
         xml: str = fp.read()
 

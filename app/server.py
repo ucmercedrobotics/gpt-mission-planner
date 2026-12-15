@@ -8,7 +8,6 @@ import uuid
 import yaml
 import mimetypes
 import subprocess
-import struct
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -18,7 +17,6 @@ from fastapi import FastAPI, File, UploadFile, Form, Body, Request
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from mission_planner import MissionPlanner, MissionPlannerConfig, ModelRoutingConfig
@@ -28,6 +26,14 @@ from fleet.config import build_registry, eligible_robots, load_fleet_config
 from fleet.dispatcher import FleetDispatcher
 from fleet.schema_index import schema_path
 from fleet.service import robot_views, start_fleet_service
+from utils.log_utils import setup_logging
+from utils.mission_spec import (
+    frame2_payload,
+    mission_spec_payload,
+    planner_mission_payload,
+    read_mission_spec,
+    write_mission_spec,
+)
 from utils.os_utils import require_verification_tools
 
 load_dotenv()
@@ -35,7 +41,7 @@ load_dotenv()
 host = os.getenv("HOST", "127.0.0.1")
 port = int(os.getenv("PORT", 8002))
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("INFO")
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -141,8 +147,7 @@ if farm_polygon_from_file:
     farm_cfg["polygon"] = farm_polygon_from_file
 
 logging_level = config_yaml.get("logging", {}).get("level", "INFO")
-logging.getLogger().setLevel(logging._nameToLevel.get(logging_level, logging.INFO))
-logger.setLevel(logging._nameToLevel.get(logging_level, logging.INFO))
+setup_logging(logging_level)
 
 app = FastAPI()
 
@@ -157,10 +162,6 @@ app.add_middleware(
 
 if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
-
-
-class GenerateRequest(BaseModel):
-    text: str | None
 
 
 _whisper_model = None
@@ -243,23 +244,6 @@ def _convert_to_mp3(source_path: str) -> str:
     return mp3_path
 
 
-def _read_length_prefixed_chunks(file_path: Path) -> list[bytes]:
-    chunks: list[bytes] = []
-    with open(file_path, "rb") as f:
-        while True:
-            header = f.read(4)
-            if len(header) < 4:
-                break
-            length = struct.unpack("!I", header)[0]
-            if length <= 0:
-                break
-            payload = f.read(length)
-            if len(payload) < length:
-                break
-            chunks.append(payload)
-    return chunks
-
-
 def _extract_move_to_tree_ids(xml_text: str) -> list[int]:
     try:
         root = ET.fromstring(xml_text)
@@ -334,51 +318,6 @@ def _build_visit_points(tree_points: Any, move_ids: list[int]) -> list[dict[str,
             }
         )
     return visit_points
-
-
-def _extract_tree_points_from_bin(
-    file_path: Path,
-) -> tuple[list[dict[str, float]], list[dict[str, Any]]]:
-    xml_text = None
-    tree_points = []
-    full_tree_points: list[dict[str, Any]] = []
-    for chunk in _read_length_prefixed_chunks(file_path):
-        try:
-            decoded = chunk.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-
-        try:
-            data = json.loads(decoded)
-        except json.JSONDecodeError:
-            if decoded.strip().startswith("<"):
-                xml_text = decoded
-            continue
-
-        if isinstance(data, dict) and isinstance(data.get("trees"), list):
-            points: list[dict[str, float]] = []
-            full_points: list[dict[str, Any]] = []
-            for item in data["trees"]:
-                if not isinstance(item, dict):
-                    continue
-                full_points.append(item)
-                if "lat" in item and "lon" in item:
-                    try:
-                        points.append(
-                            {"lat": float(item["lat"]), "lon": float(item["lon"])}
-                        )
-                    except (TypeError, ValueError):
-                        continue
-            if points:
-                tree_points = points
-                full_tree_points = full_points
-
-    visit_points: list[dict[str, Any]] = []
-    if xml_text and full_tree_points:
-        move_ids = _extract_move_to_tree_ids(xml_text)
-        visit_points = _build_visit_points(full_tree_points, move_ids)
-
-    return tree_points, visit_points
 
 
 def transcribe(path: str) -> str:
@@ -652,6 +591,9 @@ def send_mission(
         except Exception as exc:
             logger.warning("Failed reading tree points for %s: %s", mission_id, exc)
 
+    spec = read_mission_spec(mission_dir / f"{mission_id}_ltl.pml")
+    mission = mission_spec_payload(mission_id, *spec) if spec else None
+
     allocation_path = mission_dir / f"{mission_id}_allocation.json"
     if fleet_registry is not None and allocation_path.exists():
         dispatch = _resend_fleet_mission(
@@ -673,7 +615,7 @@ def send_mission(
         nic = NetworkInterface(logger, tcp_host, tcp_port)
         try:
             nic.init_socket()
-            nic.send_file(str(xml_path), tree_points)
+            nic.send_file(str(xml_path), frame2_payload(tree_points, mission))
             ack = nic.recv_ack()
         finally:
             nic.close_socket()
@@ -773,6 +715,7 @@ def delete_missions(payload: dict = Body(default={})):  # type: ignore
             mission_dir / f"{mission_id}_request.json",
             mission_dir / f"{mission_id}_result.xml",
             mission_dir / f"{mission_id}_tree_points.json",
+            mission_dir / f"{mission_id}_ltl.pml",
         ]
         removed_any = False
         for file_path in files:
@@ -790,12 +733,41 @@ def delete_missions(payload: dict = Body(default={})):  # type: ignore
     return {"deleted": deleted, "missing": missing}
 
 
+def _send_to_tcp_target(
+    data: dict[str, Any], xml_path: str, payload: Any, mission_id: str
+) -> dict[str, Any]:
+    """Send to the host/port the request names (manual target, no robot online)."""
+    tcp_host = data.get("tcpHost") or network_cfg.get("host", "127.0.0.1")
+    tcp_port = int(data.get("tcpPort") or network_cfg.get("port", 12345))
+    send_error = None
+    nic = NetworkInterface(logger, tcp_host, tcp_port)
+    try:
+        nic.init_socket()
+        nic.send_file(xml_path, payload)
+        ack = nic.recv_ack()
+        if ack is not None and not ack.get("accepted", False):
+            send_error = ack.get("error") or "Robot rejected the mission."
+    except OSError as exc:
+        logger.warning("TCP send failed: %s", exc)
+        send_error = str(exc)
+    finally:
+        nic.close_socket()
+    return {
+        "robot_id": f"{tcp_host}:{tcp_port}",
+        "outcome": "unreachable" if send_error else "dispatched",
+        "host": tcp_host,
+        "port": tcp_port,
+        "mission_id": mission_id,
+        "error": send_error,
+    }
+
+
 @app.post("/generate")
 async def generate(request: str = Form(...), file: UploadFile = File(None)):
     async def _generate():
         now = time.time()
         data = json.loads(request)
-        print("data:", data)
+        logger.debug("Generate request: %s", json.dumps(data, ensure_ascii=False))
         text = data.get("text")
         log_entry = {
             "timestamp": now,
@@ -854,7 +826,6 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         request_farm_polygon = mission_cfg.get("farm", {}).get("polygon")
 
         ltl: bool = bool(validation_cfg.get("ltl_enabled", False))
-        pml_template_path: str = str(verification_cfg.get("promela_template", ""))
         spin_path: str = str(verification_cfg.get("spin_path", ""))
         example_runs: int = int(verification_cfg.get("example_runs", 5))
         if verification_cfg.get("human_review", False):
@@ -950,7 +921,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 )
 
             lint_xml = data.get("lintXml", validation_cfg.get("lint_xml", True))
-            if ltl and not (pml_template_path and spin_path):
+            if ltl and not spin_path:
                 ltl = False
                 logger.warning(
                     "No spin configuration found. Proceeding without formal verification..."
@@ -985,7 +956,6 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 max_tokens=int(generation_cfg["max_tokens"]),
                 reasoning_effort=str(generation_cfg.get("reasoning_effort", "high")),
                 ltl=ltl,
-                promela_template_path=pml_template_path,
                 spin_path=spin_path,
                 example_runs=example_runs,
                 log_directory=mission_cfg["log_directory"],
@@ -1004,13 +974,12 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
         except yaml.YAMLError as exc:
             logger.error(f"Improper YAML config: {exc}")
 
-        tree_points = (
-            mp.tree_points if hasattr(mp, "tree_points") and mp.tree_points else None
-        )
+        tree_points = mp.tree_points or None
+        mission = None
         fleet_payload = None
         plan_files: list[tuple[str, str]] = []
 
-        if fleet_robots:
+        if len(fleet_robots) > 1:
             logger.info(
                 "Planning across %d robot(s): %s",
                 len(fleet_robots),
@@ -1095,37 +1064,25 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 move_ids = _extract_move_to_tree_ids(result)
                 visit_points_payload = _build_visit_points(tree_points, move_ids)
 
-            tcp_host = data.get("tcpHost") or network_cfg.get("host", "127.0.0.1")
-            tcp_port_raw = data.get("tcpPort") or network_cfg.get("port", 12345)
-            tcp_port = int(tcp_port_raw)
-            send_error = None
-            nic = NetworkInterface(logger, tcp_host, tcp_port)
-            try:
-                nic.init_socket()
-                nic.send_file(file_xml_out, tree_points)
-                ack = nic.recv_ack()
-                if ack is not None and not ack.get("accepted", False):
-                    send_error = ack.get("error") or "Robot rejected the mission."
-            except OSError as exc:
-                logger.warning("TCP send failed: %s", exc)
-                send_error = str(exc)
-            finally:
-                nic.close_socket()
+            mission = planner_mission_payload(mp, mission_id)
+            payload = frame2_payload(tree_points, mission)
+
+            if len(fleet_robots) == 1:
+                # one robot online: send the verified mission to its endpoint
+                dispatch = fleet_dispatcher.dispatch_one(
+                    fleet_robots[0], file_xml_out, mission_id, payload
+                )
+                dispatch_payload = dispatch.model_dump(mode="json")
+            else:
+                dispatch_payload = _send_to_tcp_target(
+                    data, file_xml_out, payload, mission_id
+                )
 
             # Previously a failed send was logged and the UI still reported
             # success; surface it instead.
             fleet_payload = {
                 "plans": [],
-                "dispatch": [
-                    {
-                        "robot_id": f"{tcp_host}:{tcp_port}",
-                        "outcome": "unreachable" if send_error else "dispatched",
-                        "host": tcp_host,
-                        "port": tcp_port,
-                        "mission_id": mission_id,
-                        "error": send_error,
-                    }
-                ],
+                "dispatch": [dispatch_payload],
                 "failures": {},
                 "unassignedReason": None,
             }
@@ -1171,6 +1128,10 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                         indent=2,
                     )
                 allocation_file = allocation_path.name
+
+            # the goal spec, so that a resend sends the same one
+            if mission is not None:
+                write_mission_spec(mission_dir / f"{mission_id}_ltl.pml", mission)
 
             tree_path = None
             if tree_points is not None:

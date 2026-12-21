@@ -12,7 +12,7 @@ from typing import List, Tuple, Dict, Any
 import numpy as np
 from shapely.geometry import Polygon
 
-from app.utils.gps_utils import CoordinateSystem
+from gpt_mission_planner.utils.gps_utils import CoordinateSystem
 
 
 class TraversalAxis(str, Enum):

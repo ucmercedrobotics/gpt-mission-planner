@@ -14,10 +14,10 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
-from context import load_template
-from fleet.models import AllocationPlan, Assignment
-from fleet.registry import RobotRecord
-from utils.log_utils import block
+from gpt_mission_planner.context import load_template
+from gpt_mission_planner.fleet.models import AllocationPlan, Assignment
+from gpt_mission_planner.fleet.registry import RobotRecord
+from gpt_mission_planner.utils.log_utils import block
 
 DEFAULT_ALLOCATION_RETRIES = 3
 

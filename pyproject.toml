@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpt-mission-planner"
+version = "1.1.0"
+description = "LLM-based mission planner that turns natural-language requests into verified BehaviorTree.CPP missions for robots."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+  { name = "Marcos Abel Zuzuárregui" },
+  { name = "Stefano Carpin" },
+]
+keywords = ["robotics", "mission planning", "LLM", "behavior trees", "LTL", "formal verification", "ROS 2"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "click>=8.1",
+  "fastapi>=0.115",
+  "jinja2>=3.1",
+  "litellm>=1.112",
+  "lxml>=5.0",
+  "numpy>=1.24",
+  "pydantic>=2.0",
+  "pyproj>=3.6",
+  "python-dotenv>=1.0",
+  "python-multipart>=0.0.20",
+  "PyYAML>=6.0",
+  "shapely>=2.0",
+  "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+# speech-to-text for voice missions in the web app
+speech = ["faster-whisper>=1.0.3"]
+dev = [
+  "black==24.8.0",
+  "build>=1.2",
+  "ipykernel>=6.29",
+  "lxml-stubs>=0.5",
+  "pre-commit>=3.4",
+  "pytest>=8.0",
+  "types-PyYAML>=6.0",
+]
+
+[project.scripts]
+gmp = "gpt_mission_planner.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ucmercedrobotics/gpt-mission-planner"
+Issues = "https://github.com/ucmercedrobotics/gpt-mission-planner/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["gpt_mission_planner*"]
+
+[tool.setuptools.package-data]
+gpt_mission_planner = [
+  "config/*.yaml",
+  "config/*.md",
+  "config/farm_polygons/*.yaml",
+  "resources/**/*",
+  "schemas/*.xsd",
+  "system_prompts/*.j2",
+  "web/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]

@@ -3,13 +3,17 @@
 Each YAML file in this folder is a full planner configuration. Pick one with:
 
 ```bash
-CONFIG=./app/config/<name>.yaml make run   # CLI (default: localhost.yaml)
+gmp run --config <file>.yaml      # CLI
+gmp serve --config <file>.yaml    # web app
 ```
 
-The web app (`make webapp` / `make prod`) always loads `localhost.yaml`.
+Without `--config`, the `GMP_CONFIG` environment variable is used, and without that,
+`localhost.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
 
-Relative paths are resolved against the working directory first, then against
-this folder.
+Relative paths in a config are resolved against the working directory first, then against the
+config file's folder, then against the installed package (so `resources/...` names a context file
+shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are looked up in
+`./schemas/` first, then in the schemas shipped with the package.
 
 | File | Purpose |
 | --- | --- |

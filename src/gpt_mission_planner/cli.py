@@ -7,37 +7,53 @@ from typing import Any
 import yaml
 import click
 
-from mission_planner import MissionPlanner, MissionPlannerConfig, ModelRoutingConfig
-from orchards.tree_placement_generator import TreePlacementGenerator
-from network_interface import NetworkInterface
-from fleet.config import build_registry, eligible_robots, load_fleet_config
-from fleet.dispatcher import FleetDispatcher
-from fleet.schema_index import schema_path
-from fleet.service import start_fleet_service
-from utils.log_utils import setup_logging
-from utils.mission_spec import frame2_payload, planner_mission_payload
-from utils.os_utils import require_verification_tools
-
-
-@click.command()
-@click.option(
-    "--config",
-    default="./app/config/localhost.yaml",
-    help="YAML config file",
+from gpt_mission_planner import __version__
+from gpt_mission_planner.paths import CONFIG_ENV_VAR, resolve_path
+from gpt_mission_planner.paths import config_path as config_path_for
+from gpt_mission_planner.mission_planner import (
+    MissionPlanner,
+    MissionPlannerConfig,
+    ModelRoutingConfig,
 )
-def main(config: str):
+from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.network_interface import NetworkInterface
+from gpt_mission_planner.fleet.config import (
+    build_registry,
+    eligible_robots,
+    load_fleet_config,
+)
+from gpt_mission_planner.fleet.dispatcher import FleetDispatcher
+from gpt_mission_planner.fleet.schema_index import schema_path
+from gpt_mission_planner.fleet.service import start_fleet_service
+from gpt_mission_planner.utils.log_utils import setup_logging
+from gpt_mission_planner.utils.mission_spec import (
+    frame2_payload,
+    planner_mission_payload,
+)
+from gpt_mission_planner.utils.os_utils import require_verification_tools
+
+
+CONFIG_HELP = (
+    f"YAML config file. Defaults to ${CONFIG_ENV_VAR}, else the packaged default "
+    "config."
+)
+
+
+@click.group()
+@click.version_option(__version__, prog_name="gmp")
+def main() -> None:
+    """GPT mission planner: natural-language missions for robots."""
+
+
+@main.command()
+@click.option("--config", default=None, help=CONFIG_HELP)
+def run(config: str | None):
+    """Plan missions interactively from the terminal and send them to the robot."""
+
     def resolve_config_candidate(candidate: str) -> Path:
-        candidate_path = Path(candidate)
-        if candidate_path.is_absolute():
-            return candidate_path
+        return resolve_path(candidate, config_path)
 
-        cwd_resolved = candidate_path.resolve()
-        if cwd_resolved.exists():
-            return cwd_resolved
-
-        return (config_path.parent / candidate_path).resolve()
-
-    config_path = Path(config).resolve()
+    config_path = config_path_for(config)
     with open(config_path, "r") as file:
         config_yaml: dict = yaml.safe_load(file)
 
@@ -51,7 +67,9 @@ def main(config: str):
     endpoints_cfg: dict[str, Any] = llm_cfg["endpoints"]
     network_cfg: dict[str, Any] = config_yaml["network"]["tcp"]
 
-    context_files: list[str] = mission_cfg.get("context_files", [])
+    context_files: list[str] = [
+        str(resolve_config_candidate(f)) for f in mission_cfg.get("context_files", [])
+    ]
     context_vars: dict | None = None
 
     ltl: bool = bool(validation_cfg.get("ltl_enabled", False))
@@ -247,6 +265,22 @@ def _run_fleet_mission(mp, robots, registry, dispatcher, mp_input, logger) -> No
             outcome.port,
             f" - {outcome.error}" if outcome.error else "",
         )
+
+
+@main.command()
+@click.option("--config", default=None, help=CONFIG_HELP)
+@click.option("--host", default="0.0.0.0", show_default=True, help="Bind address.")
+@click.option("--port", default=8002, show_default=True, help="Web app port.")
+def serve(config: str | None, host: str, port: int):
+    """Start the web app (and, if enabled, the fleet discovery service)."""
+    import os
+
+    import uvicorn
+
+    if config:
+        # server.py reads its config at import time
+        os.environ[CONFIG_ENV_VAR] = str(config_path_for(config))
+    uvicorn.run("gpt_mission_planner.server:app", host=host, port=port)
 
 
 if __name__ == "__main__":

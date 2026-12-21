@@ -4,9 +4,15 @@ ARG SPIN_VERSION=6.5.2
 
 FROM ${PYTHON_IMAGE} AS builder
 
-# install requirements through pip
-COPY requirements.txt /requirements.txt
-RUN python -m pip install -r /requirements.txt
+# Install only the dependencies declared in pyproject.toml, so this layer is
+# reused when just the source changes: build a stub package, install it with
+# its dependencies, then remove the stub.
+WORKDIR /build
+COPY pyproject.toml README.md LICENSE ./
+RUN mkdir -p src/gpt_mission_planner && touch src/gpt_mission_planner/__init__.py && \
+  python -m pip install --upgrade pip "setuptools>=77" && \
+  python -m pip install ".[speech,dev]" && \
+  python -m pip uninstall -y gpt-mission-planner
 
 FROM ${PYTHON_IMAGE} AS base
 
@@ -32,19 +38,19 @@ RUN apt -y update && DEBIAN_FRONTEND=noninteractive apt install -y \
 
 COPY --from=builder /usr/local /usr/local
 
-# SPOT package is installed into python3 folder, not python3.11
-ENV PYTHONPATH="/usr/lib/python3/dist-packages:/gpt-mission-planner:/gpt-mission-planner/app"
+# SPOT's Python bindings are installed into the python3 folder, not python3.11
+ENV PYTHONPATH="/usr/lib/python3/dist-packages"
 
 WORKDIR /gpt-mission-planner
 
 FROM base AS prod
 
-COPY ./Makefile /gpt-mission-planner/Makefile
-COPY ./app /gpt-mission-planner/app
-COPY ./schemas /gpt-mission-planner/schemas
+COPY ./Makefile ./pyproject.toml ./README.md ./LICENSE /gpt-mission-planner/
+COPY ./src /gpt-mission-planner/src
+RUN python -m pip install --no-deps --no-build-isolation /gpt-mission-planner
 
 EXPOSE 8002
 # Fleet discovery: robots register and heartbeat here.
 EXPOSE 8003
 
-CMD ["uvicorn", "app.server:app", "--host", "0.0.0.0", "--port", "8002"]
+CMD ["gmp", "serve", "--host", "0.0.0.0", "--port", "8002"]

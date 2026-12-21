@@ -9,10 +9,10 @@ planner:
     max: 10
   generation:
     max_tokens: 10000
-    reasoning_effort: medium
+    reasoning_effort: high
   validation:
     lint_xml: true
-    ltl_enabled: true
+    ltl_enabled: false
   formal_verification:
     spin_path: "spin"
     human_review: false
@@ -21,27 +21,24 @@ planner:
 llm:
   routing:
     mode: online
-    online_model: "openai/gpt-6.2-sol"
-    offline_model: "hosted_vllm/openai/gpt-oss-120b"
+    online_model: "openai/gpt-5.2"
     ltl:
-      online_model: "anthropic/claude-opus-5-5"
+      online_model: null
       offline_model: null
     arbiter:
-      online_model: "anthropic/claude-opus-5-5"
+      online_model: "claude-sonnet-4-20250514"
       offline_model: null
   endpoints:
     online_api_base: null
-    offline_api_base: "http://172.17.0.1:8000/v1"
+    offline_api_base: null
 
 mission:
-  log_directory: "./app/gpt_outputs/iros2027"
+  log_directory: "logs/missions"
   schema_paths:
-    - "schemas/amiga_btcpp.xsd"
+    - "schemas/kinova_gen3_6dof.xsd"
   context_files:
-    - "./app/resources/context/prompts/mission_planner/wheeled/orchard.j2"
-    - "./app/resources/context/prompts/mission_planner/manipulators/kinova.txt"
-  farm:
-    polygon_file: "farm_polygons/reza_medium.yaml"
+    - "resources/context/prompts/mission_planner/manipulators/kinova.txt"
+  farm: {}
 
 network:
   tcp:
@@ -49,7 +46,7 @@ network:
     port: 12346
 
 fleet:
-  enabled: true
+  enabled: false
   discovery:
     host: "0.0.0.0"
     port: 8003

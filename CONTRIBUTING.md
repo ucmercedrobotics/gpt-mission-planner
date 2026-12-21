@@ -13,7 +13,7 @@ Open a [GitHub issue](https://github.com/ucmercedrobotics/gpt-mission-planner/is
 
 1. The planner version: the release tag (for example, `v1.0.0`) or the commit hash.
 2. How you ran the planner: the web interface (`make prod`) or the command-line interface (`make run`), and your host (operating system and architecture).
-3. The configuration file that you used (for example, `app/config/kinova.yaml`), and any changes that you made to it.
+3. The configuration file that you used (for example, `src/gpt_mission_planner/config/kinova.yaml`), and any changes that you made to it.
 4. The LLM model, and the routing mode (`online`, `offline` or `auto`).
 5. The request text that you gave the planner.
 6. The generated mission and the error output. The planner writes them to `logs/`.
@@ -42,7 +42,7 @@ make build-image        # includes SPIN and Spot for formal verification
 make bash
 ```
 
-The container mounts `app/`, `schemas/`, `scripts/` and `test/` from your clone, so you can edit files on the host and run them in the container.
+The container mounts `src/`, `scripts/`, `examples/` and `test/` from your clone and installs the package in editable mode, so you can edit files on the host and run them in the container. Outside Docker, `pip install -e ".[dev]"` sets up the same environment (without SPIN and Spot).
 
 ## Run the tests
 
@@ -69,7 +69,7 @@ pre-commit run --all-files
 3. Add or update the tests.
 4. Update the documentation when the behavior changes:
    - `README.md` for installation and usage,
-   - `app/config/README.md` for configuration options,
+   - `src/gpt_mission_planner/config/README.md` for configuration options,
    - `docs/robot_contract.md` and `scripts/mock_robot.py` together for changes to the robot-side contract (registration, heartbeats, TCP format or acknowledgement).
 5. Make sure that the pre-commit hooks and the tests pass.
 

@@ -5,14 +5,10 @@ cover picking the right XSD out of several, which is what routing a mixed fleet
 depends on.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from utils.xml_utils import validate_any, validate_output
+from gpt_mission_planner.utils.xml_utils import validate_any, validate_output
 
 
 ROVER_XSD = """<?xml version="1.0" encoding="UTF-8"?>

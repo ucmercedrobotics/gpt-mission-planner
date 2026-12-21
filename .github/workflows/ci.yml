@@ -17,6 +17,10 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
     steps:
       # XML validation tests need the XSDs from the schemas submodule.
       - uses: actions/checkout@v4
@@ -25,12 +29,49 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: pyproject.toml
 
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Install package
+        run: python -m pip install -e ".[dev]"
 
       - name: Run unit tests
-        run: python -m pytest test -v
+        run: python -m pytest -v
+
+  # Build the wheel and install it into a clean environment, away from the
+  # source tree, so a missing prompt, schema or web file fails here and not
+  # for a user.
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Install wheel and smoke-test it
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv venv
+          venv/bin/pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          venv/bin/gmp --help
+          venv/bin/gmp --version
+          venv/bin/python -I -c "
+          from gpt_mission_planner import paths
+          from gpt_mission_planner.context import load_template
+          from gpt_mission_planner.fleet.schema_index import list_schema_stems
+          assert paths.DEFAULT_CONFIG.is_file(), paths.DEFAULT_CONFIG
+          assert (paths.WEB_DIR / 'index.html').is_file()
+          assert 'amiga_btcpp' in list_schema_stems(), list_schema_stems()
+          load_template('verification_agent', {})
+          print('package data OK')
+          "

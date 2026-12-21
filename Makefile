@@ -1,6 +1,9 @@
+.PHONY: repo-init push build-image bash shell run webapp test server prod paper
+
 IMAGE := ghcr.io/ucmercedrobotics/gpt-mission-planner
 WORKSPACE := gpt-mission-planner
-CONFIG := ./app/config/localhost.yaml
+# empty: $GMP_CONFIG, else the packaged default config
+CONFIG ?=
 WEB_PORT ?= 8002
 FLEET_PORT ?= 8003
 MISSION_PORT ?= 12346
@@ -33,9 +36,10 @@ bash:
 	docker run -it --rm \
 		--platform=$(PLATFORM) \
 		-v ./Makefile:/${WORKSPACE}/Makefile:Z \
-		-v ./app/:/${WORKSPACE}/app:Z \
-		-v ./schemas/:/${WORKSPACE}/schemas:Z \
+		-v ./pyproject.toml:/${WORKSPACE}/pyproject.toml:Z \
+		-v ./src/:/${WORKSPACE}/src:Z \
 		-v ./scripts/:/${WORKSPACE}/scripts:Z \
+		-v ./examples/:/${WORKSPACE}/examples:Z \
 		-v ./logs:/${WORKSPACE}/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \
 		-v ./test:/${WORKSPACE}/test:Z \
@@ -43,17 +47,20 @@ bash:
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \
 		${IMAGE} \
-		/bin/bash
+		bash -c "pip install -q --no-deps --no-build-isolation -e . && exec bash"
 
 shell:
 	CONTAINER_PS=$(shell docker ps -q --filter ancestor=${IMAGE}) && \
 	docker exec -it $${CONTAINER_PS} bash
 
 run:
-	python3 ./app/cli.py --config ${CONFIG}
+	gmp run $(if $(CONFIG),--config $(CONFIG))
 
 webapp:
-	uvicorn app.server:app --host 0.0.0.0 --port 8002
+	gmp serve $(if $(CONFIG),--config $(CONFIG)) --host 0.0.0.0 --port 8002
+
+test:
+	python -m pytest
 
 server:
 	nc -lk 172.17.0.1 12346 > test.bin

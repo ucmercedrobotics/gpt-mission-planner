@@ -19,17 +19,16 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(REPO_ROOT / "app"))
 
 pytest.importorskip("fastapi")
 pytest.importorskip("uvicorn")
 
 import urllib.request
 
-from fleet.dispatcher import FleetDispatcher
-from fleet.models import Assignment, RobotPlan
-from fleet.registry import RobotRegistry
-from fleet.service import start_fleet_service
+from gpt_mission_planner.fleet.dispatcher import FleetDispatcher
+from gpt_mission_planner.fleet.models import Assignment, RobotPlan
+from gpt_mission_planner.fleet.registry import RobotRegistry
+from gpt_mission_planner.fleet.service import start_fleet_service
 
 MOCK_ROBOT = REPO_ROOT / "scripts" / "mock_robot.py"
 

@@ -1,14 +1,10 @@
 """run() must stop after max_retries, including when the plan fails the schema check."""
 
 import logging
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "app"))
 
-from mission_planner import MissionPlanner  # noqa: E402
+from gpt_mission_planner.mission_planner import MissionPlanner  # noqa: E402
 
 
 def make_planner(max_retries: int) -> MissionPlanner:

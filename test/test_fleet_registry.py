@@ -2,14 +2,11 @@
 
 import json
 import logging
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from fleet.registry import RobotRecord, RobotRegistry
+from gpt_mission_planner.fleet.registry import RobotRecord, RobotRegistry
 
 
 class FakeClock:

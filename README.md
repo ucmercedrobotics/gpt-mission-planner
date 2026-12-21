@@ -41,7 +41,8 @@ Robot side:
   with the planner. See [docs/robot_contract.md](docs/robot_contract.md).
 - BehaviorTree.CPP nodes for the action primitives in the robot's schema. The schemas are in the
   [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas)
-  repository, included here as the `schemas/` submodule.
+  repository, included here as a submodule at `src/gpt_mission_planner/schemas/` and shipped
+  with the Python package.
 
 ## Installation
 
@@ -59,7 +60,7 @@ OPENAI_API_KEY=<my_token_here>
 ANTHROPIC_API_KEY=<my_token_here>
 ```
 
-The default configuration ([app/config/localhost.yaml](app/config/localhost.yaml)) uses OpenAI for
+The default configuration ([src/gpt_mission_planner/config/localhost.yaml](src/gpt_mission_planner/config/localhost.yaml)) uses OpenAI for
 the mission XML and Anthropic for LTL generation and the arbiter, and it turns formal verification
 on. If you turn verification off (`planner.validation.ltl_enabled: false`), you only need the
 OpenAI key. You can also set the speech-to-text model in `.env`, for example:
@@ -70,7 +71,23 @@ WHISPER_DEVICE=cpu
 WHISPER_COMPUTE_TYPE=int8
 ```
 
-Then get the image in one of two ways.
+Then install the planner as a Python package, or use the Docker image.
+
+**Python package.** The planner is a standard Python package (`pyproject.toml`), for Python 3.10
+or newer:
+
+```bash
+python -m pip install .            # or: pip install -e ".[dev]" for development
+gmp --help                         # gmp run (terminal), gmp serve (web app)
+```
+
+Add `.[speech]` for voice requests in the web app. Formal verification also needs the
+[SPIN](https://spinroot.com) model checker on `PATH` and the [Spot](https://spot.lre.epita.fr)
+Python bindings (for example `conda install -c conda-forge spot`). These are not on PyPI. Without
+them, set `planner.validation.ltl_enabled: false`. The planner refuses to start if verification is
+on and the tools are missing. The Docker image has both.
+
+To get the Docker image, use one of these two ways.
 
 **Published image (recommended).** The image is published as
 `ghcr.io/ucmercedrobotics/gpt-mission-planner` for amd64 and arm64, and it is built with formal
@@ -88,10 +105,10 @@ docker tag ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.0.1 ghcr.io/ucmercedr
 make build-image   # with SPIN and Spot (Spot is compiled from source, which is slow)
 ```
 
-To run without verification, set `planner.validation.ltl_enabled: false` in
-[app/config/localhost.yaml](app/config/localhost.yaml). Make this change before you run `make build-image`, because the
-image copies `app/`. With `make bash` or `make webapp`, the file from your clone is used, and you
-do not need to rebuild.
+To run without verification, copy [localhost.yaml](src/gpt_mission_planner/config/localhost.yaml), set
+`planner.validation.ltl_enabled: false`, and pass it with `--config` or the `GMP_CONFIG`
+environment variable (`gmp serve --config my.yaml`). With `make bash`, `src/` is mounted from your
+clone and installed in editable mode, so your edits apply without a rebuild.
 
 ## Quick start
 
@@ -213,7 +230,8 @@ The command-line interface runs in the container. Open a shell in it:
 make bash
 ```
 
-`make bash` mounts `app/`, `schemas/`, `scripts/`, `test/` and `logs/` from your clone, and reads
+`make bash` mounts `src/`, `scripts/`, `examples/`, `test/` and `logs/` from your clone, installs
+the package in editable mode, and reads
 `.env`. In the container, run the planner with the default configuration:
 
 ```bash
@@ -223,7 +241,7 @@ make run
 Or select a configuration file:
 
 ```bash
-CONFIG=./app/config/kinova.yaml make run
+CONFIG=src/gpt_mission_planner/config/kinova.yaml make run   # or: gmp run --config <file>
 ```
 
 The planner asks for a request (`Enter the specifications for your mission plan:`), generates
@@ -234,16 +252,16 @@ files from your clone. `make prod` uses the files that are built into the image.
 
 ## Configuration and documentation
 
-- [app/config/README.md](app/config/README.md) describes the configuration files and every option,
+- [src/gpt_mission_planner/config/README.md](src/gpt_mission_planner/config/README.md) describes the configuration files and every option,
   including model routing (`online`, `offline` or `auto`) and local model servers.
 - [docs/robot_contract.md](docs/robot_contract.md) describes what a robot must implement:
   registration, heartbeats, the TCP mission format and the acknowledgement.
 - [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas)
   contains the action-primitive schema (XSD) for each robot.
 
-The web server ([app/server.py](app/server.py)) and the command-line interface
-([app/cli.py](app/cli.py)) both call the `MissionPlanner` core in
-[app/mission_planner.py](app/mission_planner.py).
+The web server ([server.py](src/gpt_mission_planner/server.py)) and the command-line interface
+([cli.py](src/gpt_mission_planner/cli.py)) both call the `MissionPlanner` core in
+[mission_planner.py](src/gpt_mission_planner/mission_planner.py).
 
 **Fleet discovery.** When `fleet.enabled` is `true` (as in the default configuration), robots
 register with the planner on port 8003 and send heartbeats. The planner divides each mission across
@@ -255,11 +273,14 @@ applies only to these single-robot missions; the planner skips it for fleet miss
 
 ## Running the tests
 
-In the container (`make bash`):
+With the package installed with its `dev` extra (`pip install -e ".[dev]"`), or in the container
+(`make bash`):
 
 ```bash
-python3 -m pytest test/ -v
+python -m pytest -v
 ```
+
+Without SPIN and Spot, the tests that need them are skipped.
 
 The tests do not call an LLM, so they do not need API keys. `make bash` reads `.env`, so the file
 must exist, but it can be empty. CI runs the same tests on each push and pull request to `main`

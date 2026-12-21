@@ -1,12 +1,6 @@
 """Frame 2's goal spec, as the web app and the CLI send it."""
 
-import sys
-from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "app"))
-
-from utils.mission_spec import (  # noqa: E402
+from gpt_mission_planner.utils.mission_spec import (  # noqa: E402
     frame2_payload,
     mission_spec_payload,
     read_mission_spec,

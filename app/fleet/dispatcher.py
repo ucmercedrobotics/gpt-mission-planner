@@ -65,7 +65,7 @@ class FleetDispatcher:
     def dispatch_one(
         self,
         robot: RobotRecord,
-        plan: RobotPlan,
+        xml_path: str,
         mission_id: str,
         tree_points: Optional[dict[str, Any]] = None,
     ) -> DispatchResult:
@@ -79,7 +79,7 @@ class FleetDispatcher:
         )
         try:
             nic.init_socket()
-            nic.send_file(plan.xml_path, tree_points)
+            nic.send_file(xml_path, tree_points)
             ack = nic.recv_ack()
         except OSError as exc:
             self.logger.error(
@@ -167,5 +167,5 @@ class FleetDispatcher:
                 )
                 continue
             payload = scoped_tree_points(tree_points, mission_id, plan, plans)
-            results.append(self.dispatch_one(robot, plan, mission_id, payload))
+            results.append(self.dispatch_one(robot, plan.xml_path, mission_id, payload))
         return results

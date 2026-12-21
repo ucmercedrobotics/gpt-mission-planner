@@ -25,14 +25,14 @@ def test_schema_failures_count_against_retries():
     mp = make_planner(max_retries=3)
     calls = []
 
-    def always_invalid(prompt, ltl, lint):
+    def always_invalid(prompt, lint):
         calls.append(prompt)
         if len(calls) > 10:
             # Without the cap this loop never ends. Raising sends run() into its
             # exception branch, which does count retries, so the test fails on
             # the call count below instead of hanging.
             raise RuntimeError("retry loop did not stop")
-        return False, "Element 'FlyToTheMoon': This element is not expected.", 0
+        return False, "Element 'FlyToTheMoon': This element is not expected."
 
     mp._generate_xml = always_invalid
 

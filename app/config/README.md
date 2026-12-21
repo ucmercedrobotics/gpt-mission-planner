@@ -15,8 +15,6 @@ this folder.
 | --- | --- |
 | `localhost.yaml` | Default config for local development and the web app. |
 | `kinova.yaml` | Kinova manipulator only. |
-| `husky_fv.yaml` | Husky with formal verification. |
-| `kinova_husky.yaml` | Kinova mounted on a Husky. |
 | `farm_polygons/` | Orchard layouts referenced by `mission.farm.polygon_file`. |
 
 ## `logging`
@@ -51,7 +49,7 @@ this folder.
 | Key | Type | Description |
 | --- | --- | --- |
 | `lint_xml` | bool | Validate the generated mission XML against the schemas in `mission.schema_paths`. The web app can override this per request. |
-| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `promela_template` and `spin_path`. The Docker image includes SPIN and Spot. |
+| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `spin_path` and BT.CPP schemas: the actions that SPIN models are read from each schema's `<xs:group name="ActionGroup">`. The Docker image includes SPIN and Spot. |
 
 ### `planner.formal_verification`
 
@@ -59,7 +57,6 @@ Only used when `planner.validation.ltl_enabled` is `true`.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `promela_template` | path | | Promela template that the mission XML is compiled into. |
 | `spin_path` | path | | Spin executable, e.g. `spin` if it is on `PATH`. |
 | `human_review` | bool | `false` | `true`: you approve the example runs at a `y/n` prompt. `false`: the LLM arbiter (`llm.routing.arbiter`) approves them. CLI only; the web app always uses the arbiter. |
 | `example_runs` | int | `5` | Number of accepting runs sampled from the LTL automaton and shown to the reviewer. |

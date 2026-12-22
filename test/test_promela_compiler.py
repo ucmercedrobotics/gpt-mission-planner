@@ -104,7 +104,7 @@ def test_planner_sends_unverifiable_xml_back(tmp_path):
     mp.ltl = True
     mp.lint_xml = True
     mp.log_directory = str(tmp_path)
-    mp.tree_points = None
+    mp.site = None
     mp.gpt = MagicMock()
     mp.pml_gpt = MagicMock()
     mp.promela = PromelaCompiler(schema_actions([SCHEMA]), mp.logger)

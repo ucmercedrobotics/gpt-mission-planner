@@ -152,7 +152,7 @@ comes from you.
 
 ```
 PLANNER -> ROBOT   [uint32 BE len][ XML behavior tree                   ]
-PLANNER -> ROBOT   [uint32 BE len][ JSON tree points + mission metadata ]   (omitted if no orchard and no spec)
+PLANNER -> ROBOT   [uint32 BE len][ JSON site payload + mission metadata ]  (omitted if neither)
                    -- planner half-closes its write side here --
 ROBOT   -> PLANNER [uint32 BE len][ JSON ack                            ]
 ```
@@ -165,15 +165,18 @@ Lengths are 4-byte big-endian unsigned ints. XML is raw bytes; JSON is UTF-8.
 | --- | --- | --- | --- |
 | 1 | `xml_length` | 4 bytes (uint32, big-endian) | Length of the XML payload in bytes |
 | 2 | `xml_payload` | `xml_length` bytes | Raw XML file bytes |
-| 3 (optional) | `json_length` | 4 bytes (uint32, big-endian) | Length of the JSON payload in bytes (tree points) |
-| 4 (optional) | `json_payload` | `json_length` bytes | UTF-8 JSON compact tree payload with aisle-indexed entrances |
+| 3 (optional) | `json_length` | 4 bytes (uint32, big-endian) | Length of the JSON payload in bytes |
+| 4 (optional) | `json_payload` | `json_length` bytes | UTF-8 JSON object: the site plugin's payload, plus `mission` |
 | 5 (optional) | `ack_length` + `ack_payload` | 4 bytes + N | **Robot → planner.** UTF-8 JSON acknowledgement |
 
-- If there are no tree points and no goal spec, only fields 1–2 are transmitted. With a goal spec
-  but no orchard, frame 2 is sent with `"trees": []`.
-- Compact payloads use minimal tree fields (`tree_index,row,col,lat,lon`) and publish aisle
-  entrances separately via `aisle_entrances` + `aisle_to_entrance_indices`. (These were called
-  `row_entrances` / `row_to_entrance_indices` before aisle-based traversal landed.)
+- The keys of frame 2, apart from `mission`, come from the configured site plugin
+  (`mission.site`, see [adding_a_site.md](adding_a_site.md)). Without a site, frame 2 holds only
+  `mission`, and it is sent only when there is a goal spec or a fleet share. If there is neither a
+  site payload nor a `mission`, only fields 1–2 are transmitted.
+- The orchard plugin (the default configuration) sends its tree map: minimal tree fields
+  (`tree_index,row,col,lat,lon`), with aisle entrances published separately via
+  `aisle_entrances` + `aisle_to_entrance_indices`. (These were called `row_entrances` /
+  `row_to_entrance_indices` before aisle-based traversal landed.)
 
 ### Knowing when the payload ends
 
@@ -196,8 +199,9 @@ working.
 
 ### The mission metadata
 
-Frame 2 is the orchard map you already receive, plus one additive `mission` key. Every existing
-key is unchanged.
+Frame 2 is the site payload, plus one additive `mission` key. For a fleet mission, `mission`
+carries this robot's share of the site: the keys of the site plugin's `site_data`, and the
+others' shares under `fleet`. With the orchard plugin it looks like this:
 
 ```json
 {
@@ -218,8 +222,8 @@ key is unchanged.
 }
 ```
 
-- The **full** orchard map goes to every robot; `assigned_*` scopes what this robot is responsible
-  for.
+- The **full** site payload goes to every robot; the orchard's `assigned_*` keys scope what this
+  robot is responsible for. Another site plugin has its own keys here, or none.
 - Aisles are the driving lanes **between** tree lines, numbered from 1. With `traversal_axis:
   "row"` there are `rows - 1` of them and aisle *k* lies between row *k* and row *k+1*; with
   `"column"` the same holds for columns.

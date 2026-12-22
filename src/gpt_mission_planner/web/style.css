@@ -26,6 +26,16 @@ body {
   z-index: 0;
 }
 
+#map[hidden],
+.row[hidden] {
+  display: none;
+}
+
+/* no site map (no site, or a site without GPS): a plain background */
+body.no-map {
+  background: #eef1f4;
+}
+
 .app {
   max-width: 980px;
   margin: 0 auto;

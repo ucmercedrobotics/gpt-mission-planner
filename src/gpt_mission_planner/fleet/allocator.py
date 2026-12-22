@@ -1,10 +1,10 @@
 """Splitting one mission across the robots that are online.
 
-The LLM owns the decision -- it sees the roster, the action pool each robot
-supports, and the orchard geometry, and returns a JSON assignment. What it is
-*not* asked to do is arithmetic: `suggest_partition` precomputes a balanced
-contiguous split and hands it over as a starting point, because "divide 100
-trees over 3 robots" is exactly the kind of thing models get subtly wrong.
+The LLM owns the decision -- it sees the roster and the action pool each robot
+supports, and returns a JSON assignment. A site plugin may replace the request
+with one that describes the site (the orchard's adds its rows, aisles and a
+precomputed balanced split) and add rules of its own; see
+`gpt_mission_planner.sites.base.Site.allocation_prompt`.
 """
 
 import json
@@ -17,120 +17,10 @@ from pydantic import ValidationError
 from gpt_mission_planner.context import load_template
 from gpt_mission_planner.fleet.models import AllocationPlan, Assignment
 from gpt_mission_planner.fleet.registry import RobotRecord
+from gpt_mission_planner.sites.base import Site
 from gpt_mission_planner.utils.log_utils import block
 
 DEFAULT_ALLOCATION_RETRIES = 3
-
-
-def orchard_summary(tree_points: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """Compact geometry description for the allocation prompt.
-
-    Deliberately excludes the per-tree coordinates -- the allocator session's
-    system prompt already carries the site context files, and repeating ~30KB
-    of the map in a user turn would only add cost.
-    """
-    if not tree_points:
-        return None
-    trees = tree_points.get("trees") or []
-    if not trees:
-        return None
-
-    rows = max((int(t.get("row", 0)) for t in trees), default=0)
-    cols = max((int(t.get("col", 0)) for t in trees), default=0)
-    axis = str(tree_points.get("traversal_axis", "row"))
-    # Aisles are the driving lanes *between* tree lines, 1-indexed, so there is
-    # one fewer of them than there are lines along the traversal axis.
-    lanes = tree_points.get("aisle_to_entrance_indices") or {}
-
-    return {
-        "rows": rows,
-        "cols": cols,
-        "tree_count": len(trees),
-        "traversal_axis": axis,
-        "line_key": _line_key(axis),
-        "line_count": rows if _line_key(axis) == "row" else cols,
-        "aisle_count": len(lanes),
-        "tree_index_min": min(int(t.get("tree_index", 0)) for t in trees),
-        "tree_index_max": max(int(t.get("tree_index", 0)) for t in trees),
-    }
-
-
-def _line_key(traversal_axis: str) -> str:
-    """Which tree coordinate the driving lanes run alongside.
-
-    Mirrors `_generate_lane_waypoints`: ROW traversal makes lanes between rows,
-    COLUMN traversal makes lanes between columns.
-    """
-    return "row" if str(traversal_axis).strip().lower() == "row" else "col"
-
-
-def suggest_partition(
-    tree_points: Optional[dict[str, Any]], robot_count: int
-) -> list[dict[str, Any]]:
-    """Balanced contiguous blocks of whole tree lines, one per robot.
-
-    Whole lines only: splitting a line between two robots would put both of
-    them in the same aisle. The aisles reported per block are the block's
-    interior lanes, so blocks never claim a shared boundary lane.
-    """
-    if robot_count <= 0:
-        return []
-    if not tree_points or not tree_points.get("trees"):
-        return []
-
-    trees = tree_points["trees"]
-    key = _line_key(str(tree_points.get("traversal_axis", "row")))
-
-    by_line: dict[int, list[int]] = {}
-    for tree in trees:
-        line = int(tree.get(key, 0))
-        by_line.setdefault(line, []).append(int(tree.get("tree_index", 0)))
-    lines = sorted(by_line)
-    if not lines:
-        return []
-
-    total = sum(len(by_line[line]) for line in lines)
-    blocks: list[list[int]] = []
-    remaining_robots = robot_count
-    remaining_trees = total
-    current: list[int] = []
-    current_count = 0
-
-    for index, line in enumerate(lines):
-        current.append(line)
-        current_count += len(by_line[line])
-        lines_left = len(lines) - index - 1
-        # Close the block once it has its fair share, but never leave a later
-        # robot with no lines at all.
-        if remaining_robots > 1:
-            target = remaining_trees / remaining_robots
-            if current_count >= target or lines_left < remaining_robots - 1:
-                blocks.append(current)
-                remaining_trees -= current_count
-                remaining_robots -= 1
-                current, current_count = [], 0
-    if current:
-        blocks.append(current)
-
-    partition = []
-    for lines_group in blocks:
-        tree_indices = sorted(i for line in lines_group for i in by_line[line])
-        # Interior lanes only: lane k runs between line k and line k+1.
-        aisles = [line for line in lines_group[:-1]] if len(lines_group) > 1 else []
-        partition.append(
-            {
-                "line_key": key,
-                "line_range": [lines_group[0], lines_group[-1]],
-                "lines": lines_group,
-                "aisles": aisles,
-                "tree_count": len(tree_indices),
-                "tree_index_range": (
-                    [tree_indices[0], tree_indices[-1]] if tree_indices else []
-                ),
-                "tree_indices": tree_indices,
-            }
-        )
-    return partition
 
 
 def robot_roster(robots: list[RobotRecord]) -> list[dict[str, Any]]:
@@ -188,7 +78,7 @@ class FleetAllocator:
         gpt: Any,
         mission_text: str,
         robots: list[RobotRecord],
-        tree_points: Optional[dict[str, Any]] = None,
+        site: Optional[Site] = None,
     ) -> AllocationPlan:
         """Ask the model to divide `mission_text` across `robots`.
 
@@ -211,7 +101,7 @@ class FleetAllocator:
                 "Single eligible robot (%s); assigning the whole mission to it.",
                 only.robot_id,
             )
-            return AllocationPlan(
+            plan = AllocationPlan(
                 assignments=[
                     Assignment(
                         robot_id=only.robot_id,
@@ -220,29 +110,31 @@ class FleetAllocator:
                     )
                 ]
             )
+            if site is not None:
+                # lets the site fill in its defaults for the whole-site share
+                site.check_allocation(plan)
+            return plan
 
         roster = robot_roster(robots)
-        summary = orchard_summary(tree_points)
-        partition = suggest_partition(tree_points, len(robots))
         valid_ids = {r.robot_id for r in robots}
 
-        prompt = load_template(
-            "orchard_fleet",
-            {
-                "mission": mission_text,
-                "robots": roster,
-                "orchard": summary,
-                "suggested_partition": partition,
-                "robot_count": len(robots),
-            },
-        )
+        prompt = site.allocation_prompt(mission_text, roster) if site else None
+        if prompt is None:
+            prompt = load_template(
+                "fleet_split",
+                {
+                    "mission": mission_text,
+                    "robots": roster,
+                    "robot_count": len(robots),
+                },
+            )
 
         last_error = "Allocation was never attempted."
         for attempt in range(self.max_retries):
             response = gpt.ask_gpt(prompt, True)
             try:
                 plan = AllocationPlan.model_validate(_extract_json(response))
-                self._check_plan(plan, valid_ids)
+                self._check_plan(plan, valid_ids, site)
             except (ValueError, ValidationError) as exc:
                 last_error = str(exc)
                 self.logger.warning(
@@ -269,7 +161,9 @@ class FleetAllocator:
             f"Could not get a usable allocation after {self.max_retries} attempts: {last_error}"
         )
 
-    def _check_plan(self, plan: AllocationPlan, valid_ids: set[str]) -> None:
+    def _check_plan(
+        self, plan: AllocationPlan, valid_ids: set[str], site: Optional[Site] = None
+    ) -> None:
         if not plan.assignments:
             if plan.unassigned_reason:
                 return
@@ -278,7 +172,6 @@ class FleetAllocator:
             )
 
         seen_robots: set[str] = set()
-        claimed_aisles: dict[int, str] = {}
         for assignment in plan.assignments:
             if assignment.robot_id not in valid_ids:
                 raise ValueError(
@@ -292,11 +185,5 @@ class FleetAllocator:
                 )
             seen_robots.add(assignment.robot_id)
 
-            for aisle in assignment.assigned_aisles:
-                owner = claimed_aisles.get(aisle)
-                if owner is not None:
-                    raise ValueError(
-                        f"Aisle {aisle} is assigned to both '{owner}' and "
-                        f"'{assignment.robot_id}'. Two robots must never share an aisle."
-                    )
-                claimed_aisles[aisle] = assignment.robot_id
+        if site is not None:
+            site.check_allocation(plan)

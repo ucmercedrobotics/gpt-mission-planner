@@ -16,8 +16,17 @@ It can also verify each mission formally (LTL, checked with SPIN and Spot), and 
 request across a fleet of robots that register with it.
 The planner runs in one Docker container, with a web interface and a command-line interface, and
 uses cloud LLMs or a local OpenAI-compatible model server.
-It is for operators, such as farmers, who want to give a robot a mission in plain language; for
-integrators who connect ROS 2 robots to it; and for researchers who study LLM-based mission planning.
+It is for operators who want to give a robot a mission in plain language; for integrators who
+connect ROS 2 robots to it; and for researchers who study LLM-based mission planning.
+
+The core is robot-agnostic: it learns what a robot can do from the robot's schema, and it needs no
+knowledge of the place the robot works in. Knowledge of a kind of site is a **site plugin**. The
+planner ships one, the orchard plugin used in our field deployments: from a GPS polygon of the
+orchard it derives trees, rows and aisles for the LLM and the robot, splits fleet missions by
+aisle, and draws the orchard on a map in the web interface. The default configuration is this
+orchard demo. Without a site, the planner plans from the robot schemas alone (see
+[examples/minimal_robot/](examples/minimal_robot/)), and other kinds of site can be added as plugins
+([docs/adding_a_site.md](docs/adding_a_site.md)).
 
 https://github.com/user-attachments/assets/cd18a3b1-1cd3-48e9-ae74-825cca88b508
 
@@ -170,7 +179,8 @@ make server
 This listens on `172.17.0.1:12346`, the Docker bridge address on Linux, and writes everything
 it receives to `test.bin`. When no robot has registered, the planner sends each mission to the
 `network.tcp` address in the configuration, which is this listener. Type a request in the web
-interface. Then run `strings test.bin` to see the mission XML and the orchard JSON. The format is
+interface. Then run `strings test.bin` to see the mission XML and the site JSON (with the default
+configuration, the orchard's tree map). The format is
 described in [docs/robot_contract.md](docs/robot_contract.md#4-receive-a-mission). `make server`
 uses the bridge address, so it works only on a Linux host.
 
@@ -203,7 +213,7 @@ from [Installation](#installation), because the planner calls an LLM.
    The response lists `amiga-01` with `"liveness": "online"` and `"eligible": true`.
 
 4. Open http://localhost:8002. In the settings, keep **Target** at **Auto (discovered fleet)**
-   and the default farm. Enter this request in **Mission prompt** and send it:
+   and the default site layout (an orchard). Enter this request in **Mission prompt** and send it:
 
    ```text
    Can you please visit Tree 1 and Tree 4, but don't approach them?
@@ -215,7 +225,7 @@ from [Installation](#installation), because the planner calls an LLM.
 
    ```text
    [amiga-01] INFO Frame 1: behavior tree, ... bytes
-   [amiga-01] INFO Frame 2: ... bytes, ... trees
+   [amiga-01] INFO Frame 2: ... bytes, keys: aisle_entrances, aisle_to_entrance_indices, traversal_axis, trees
    [amiga-01] INFO --- mission ... ---
    [amiga-01] INFO   for robot:  amiga-01
    [amiga-01] INFO   behavior tree:
@@ -224,7 +234,8 @@ from [Installation](#installation), because the planner calls an LLM.
    [amiga-01] INFO Ack sent: {'accepted': True, 'robot_id': 'amiga-01', ...}
    ```
 
-   The web interface shows the same XML and the trees that the mission visits on the map.
+   The web interface shows the same XML and, because the orchard plugin has a map, the trees that
+   the mission visits.
    [examples/orchard_demo/multirow_navigation.xml](examples/orchard_demo/multirow_navigation.xml)
    is a mission for this request:
 
@@ -296,6 +307,8 @@ files from your clone. `make prod` uses the files that are built into the image.
   robot, starting from the example in [examples/minimal_robot/](examples/minimal_robot/).
 - [src/gpt_mission_planner/config/README.md](src/gpt_mission_planner/config/README.md) describes the configuration files and every option,
   including model routing (`online`, `offline` or `auto`) and local model servers.
+- [docs/adding_a_site.md](docs/adding_a_site.md) shows how to teach the planner about a new kind
+  of site (a warehouse, a building) with a site plugin, using the orchard plugin as the example.
 - [docs/robot_contract.md](docs/robot_contract.md) describes what a robot must implement:
   registration, heartbeats, the TCP mission format and the acknowledgement.
 - [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas)
@@ -303,7 +316,8 @@ files from your clone. `make prod` uses the files that are built into the image.
 
 The web server ([server.py](src/gpt_mission_planner/server.py)) and the command-line interface
 ([cli.py](src/gpt_mission_planner/cli.py)) both call the `MissionPlanner` core in
-[mission_planner.py](src/gpt_mission_planner/mission_planner.py).
+[mission_planner.py](src/gpt_mission_planner/mission_planner.py). Site-specific logic is in
+[sites/](src/gpt_mission_planner/sites/): the plugin interface and the orchard plugin.
 
 **Fleet discovery.** When `fleet.enabled` is `true` (as in the default configuration), robots
 register with the planner on port 8003 and send heartbeats. The planner divides each mission across

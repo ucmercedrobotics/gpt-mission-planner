@@ -155,9 +155,16 @@ class Assignment(BaseModel):
 
     robot_id: str
     sub_mission: str = Field(min_length=1)
-    assigned_aisles: list[int] = Field(default_factory=list)
-    assigned_tree_indices: list[int] = Field(default_factory=list)
     rationale: Optional[str] = None
+    # Site-specific share of the site (e.g. the orchard's aisles and trees).
+    # The site plugin defines and checks its keys; the planner passes it to the
+    # robot in frame 2 under `mission`.
+    site_data: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("site_data", mode="before")
+    @classmethod
+    def _null_site_data(cls, value: Any) -> Any:
+        return {} if value is None else value
 
 
 class AllocationPlan(BaseModel):

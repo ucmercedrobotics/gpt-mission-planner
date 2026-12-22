@@ -26,11 +26,14 @@ def load(path: Path) -> dict:
     return yaml.safe_load(path.read_text())
 
 
-def test_config_is_the_default_with_three_keys_changed():
+def test_config_is_the_default_with_the_robot_keys_changed():
     default = load(paths.DEFAULT_CONFIG)
     example = load(EXAMPLE / "gmp.yaml")
-    for key in ("schema_paths", "context_files", "farm"):
+    for key in ("schema_paths", "context_files"):
         assert example["mission"].pop(key) != default["mission"].pop(key)
+    # the default is the orchard demo; the example robot has no site
+    assert "site" not in example["mission"]
+    assert default["mission"].pop("site")["type"] == "orchard"
     assert example == default
 
 
@@ -92,6 +95,10 @@ def test_planner_starts_with_the_example(tmp_path, monkeypatch):
         context = asyncio.run(server.get_context_files())
         assert "context/minimal_robot.txt" in context["files"]
         assert context["selected"] == ["context/minimal_robot.txt"]
+
+        # no site: no map and no site layouts in the web app
+        site = asyncio.run(server.get_site())
+        assert site == {"type": None, "hasMap": False, "options": [], "selected": None}
     finally:
         # server.py configures itself at import; don't leak it to other tests
         sys.modules.pop("gpt_mission_planner.server", None)

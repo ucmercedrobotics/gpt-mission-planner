@@ -40,7 +40,6 @@ mission:
     - "schemas/kinova_gen3_6dof.xsd"
   context_files:
     - "resources/context/prompts/mission_planner/manipulators/kinova.txt"
-  farm: {}
 
 network:
   tcp:

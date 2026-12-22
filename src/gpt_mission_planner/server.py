@@ -8,8 +8,6 @@ import uuid
 import yaml
 import mimetypes
 import subprocess
-import re
-import xml.etree.ElementTree as ET
 from typing import Any
 
 from pathlib import Path
@@ -26,7 +24,6 @@ from gpt_mission_planner.mission_planner import (
 )
 from gpt_mission_planner.llm_setup import require_model_credentials
 from gpt_mission_planner.network_interface import NetworkInterface
-from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
 from gpt_mission_planner.fleet.config import (
     build_registry,
     eligible_robots,
@@ -39,6 +36,13 @@ from gpt_mission_planner.fleet.schema_index import (
     schema_stem,
 )
 from gpt_mission_planner.fleet.service import robot_views, start_fleet_service
+from gpt_mission_planner.sites import (
+    Site,
+    load_saved_site,
+    load_site,
+    save_site,
+    site_files,
+)
 from gpt_mission_planner.utils.log_utils import setup_logging
 from gpt_mission_planner.utils.mission_spec import (
     frame2_payload,
@@ -48,7 +52,6 @@ from gpt_mission_planner.utils.mission_spec import (
     write_mission_spec,
 )
 from gpt_mission_planner.utils.os_utils import require_verification_tools
-from gpt_mission_planner.paths import CONFIG_DIR as PACKAGED_CONFIG_DIR
 from gpt_mission_planner.paths import (
     CONTEXT_DIR,
     WEB_DIR,
@@ -69,14 +72,6 @@ PROMPTS_DIR = CONTEXT_DIR / "prompts"
 CONFIG_PATH = config_path()
 CONFIG_DIR = CONFIG_PATH.parent
 logger.info("Using config %s", CONFIG_PATH)
-# a farm_polygons/ folder next to the active config, plus the packaged one
-FARM_POLYGON_DIRS = [
-    d
-    for d in dict.fromkeys(
-        (CONFIG_DIR / "farm_polygons", PACKAGED_CONFIG_DIR / "farm_polygons")
-    )
-    if d.is_dir()
-]
 
 with open(CONFIG_PATH, "r") as f:
     config_yaml = yaml.safe_load(f)
@@ -136,58 +131,10 @@ def _own_context_files() -> dict[str, Path]:
     return own
 
 
-def _load_farm_polygon(
-    polygon_file: str, config_path: str, enforce_farm_dir: bool = False
-):
-    polygon_path = _resolve_config_path(config_path, polygon_file)
+# The configured site plugin, built once (None: no site). A request may pick
+# another of its layouts (`siteOption`), built per request.
+SITE: Site | None = load_site(mission_cfg, CONFIG_PATH, logger)
 
-    if enforce_farm_dir and not any(
-        d in polygon_path.parents for d in FARM_POLYGON_DIRS
-    ):
-        logger.warning(
-            "Requested farm polygon outside farm_polygons directory: %s",
-            polygon_path,
-        )
-        return None, polygon_path
-
-    try:
-        with open(polygon_path, "r") as polygon_handle:
-            polygon_yaml = yaml.safe_load(polygon_handle)
-        if not isinstance(polygon_yaml, dict):
-            logger.warning(
-                "Farm polygon file did not contain a mapping: %s",
-                polygon_path,
-            )
-            return None, polygon_path
-        return polygon_yaml, polygon_path
-    except FileNotFoundError:
-        logger.warning("Farm polygon file not found: %s", polygon_path)
-        return None, polygon_path
-    except yaml.YAMLError as exc:
-        logger.warning("Improper farm polygon YAML: %s", exc)
-        return None, polygon_path
-
-
-def _load_farm_polygon_from_file(config_data: dict, config_path: str):
-    farm_cfg = config_data.get("mission", {}).get("farm", {})
-    polygon_file = farm_cfg.get("polygon_file")
-    if not polygon_file:
-        return None, None
-
-    return _load_farm_polygon(polygon_file, config_path)
-
-
-farm_polygon_from_file, farm_polygon_path = _load_farm_polygon_from_file(
-    config_yaml, str(CONFIG_PATH)
-)
-if farm_polygon_from_file:
-    farm_cfg = config_yaml["mission"].setdefault("farm", {})
-    if "polygon" in farm_cfg:
-        logger.info(
-            "Using farm polygon from file %s; ignoring inline mission.farm.polygon",
-            farm_polygon_path,
-        )
-    farm_cfg["polygon"] = farm_polygon_from_file
 
 logging_level = config_yaml.get("logging", {}).get("level", "INFO")
 setup_logging(logging_level)
@@ -285,82 +232,6 @@ def _convert_to_mp3(source_path: str) -> str:
         return source_path
 
     return mp3_path
-
-
-def _extract_move_to_tree_ids(xml_text: str) -> list[int]:
-    try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
-        return []
-
-    ids: list[int] = []
-    for elem in root.findall(".//MoveToTreeID"):
-        raw_id = elem.get("id")
-        if raw_id is None:
-            name = elem.get("name") or ""
-            match = re.search(r"(\d+)", name)
-            raw_id = match.group(1) if match else None
-        if raw_id is None:
-            continue
-        try:
-            ids.append(int(raw_id))
-        except ValueError:
-            continue
-    return ids
-
-
-def _get_tree_entries(tree_points: Any) -> list[dict[str, Any]]:
-    if isinstance(tree_points, dict):
-        trees = tree_points.get("trees")
-        if isinstance(trees, list):
-            return [item for item in trees if isinstance(item, dict)]
-        return []
-
-    if isinstance(tree_points, list):
-        return [item for item in tree_points if isinstance(item, dict)]
-
-    return []
-
-
-def _build_tree_points_payload(tree_points: Any) -> list[dict[str, float]]:
-    payload: list[dict[str, float]] = []
-    for item in _get_tree_entries(tree_points):
-        if "lat" not in item or "lon" not in item:
-            continue
-        try:
-            payload.append({"lat": float(item["lat"]), "lon": float(item["lon"])})
-        except (TypeError, ValueError):
-            continue
-    return payload
-
-
-def _build_visit_points(tree_points: Any, move_ids: list[int]) -> list[dict[str, Any]]:
-    index_map = {}
-    for item in _get_tree_entries(tree_points):
-        try:
-            tree_index = int(item.get("tree_index", item.get("treeIndex")))
-        except (TypeError, ValueError):
-            continue
-        if "lat" in item and "lon" in item:
-            index_map[tree_index] = {
-                "lat": float(item["lat"]),
-                "lon": float(item["lon"]),
-            }
-
-    visit_points = []
-    for order, tree_id in enumerate(move_ids, start=1):
-        coords = index_map.get(tree_id)
-        if not coords:
-            continue
-        visit_points.append(
-            {
-                "lat": coords["lat"],
-                "lon": coords["lon"],
-                "order": order,
-                "treeIndex": tree_id,
-            }
-        )
-    return visit_points
 
 
 def transcribe(path: str) -> str:
@@ -488,29 +359,23 @@ async def get_context_files():
         return {"files": [], "selected": []}
 
 
-@app.get("/farm_polygons")
-async def get_farm_polygons():
+@app.get("/site")
+async def get_site():
+    """The configured site, for the web UI: whether to draw a map, and the
+    layouts the operator can choose from."""
+    if SITE is None:
+        return {"type": None, "hasMap": False, "options": [], "selected": None}
     try:
-        selected_polygon = mission_cfg.get("farm", {}).get("polygon_file")
-        # listed as "farm_polygons/<file>", which resolve_path finds in either folder
-        files = sorted(
-            {
-                str(path.relative_to(directory.parent)).replace("\\", "/")
-                for directory in FARM_POLYGON_DIRS
-                for path in directory.rglob("*")
-                if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}
-            }
-        )
-        return {
-            "files": files,
-            "selected": selected_polygon,
-        }
+        options = type(SITE).options(CONFIG_PATH)
     except Exception as e:
-        logger.error(f"Error getting farm polygons: {e}")
-        return {
-            "files": [],
-            "selected": mission_cfg.get("farm", {}).get("polygon_file"),
-        }
+        logger.error(f"Error listing site options: {e}")
+        options = []
+    return {
+        "type": SITE.type_name,
+        "hasMap": SITE.has_map,
+        "options": options,
+        "selected": SITE.selected_option(),
+    }
 
 
 @app.get("/schemas")
@@ -555,6 +420,42 @@ def get_tcp_defaults(request: Request):
     }
 
 
+def _map_payload(site: Site | None, plans: list[str], robot_ids=None) -> dict:
+    """`mapPoints` and `visitPoints` for the web UI, when the site draws a map.
+
+    With several plans (a fleet mission), each robot's visits are numbered
+    from 1 and tagged with its `robotId`: each robot walks its own route.
+    """
+    if site is None or not site.has_map:
+        return {}
+    points: list = []
+    visits: list = []
+    for index, plan_xml in enumerate(plans):
+        overlay = site.map_overlay(plan_xml) or {}
+        points = points or overlay.get("points") or []
+        for visit in overlay.get("visits") or []:
+            if robot_ids is not None:
+                visit["robotId"] = robot_ids[index]
+            visits.append(visit)
+    payload: dict = {}
+    if points:
+        payload["mapPoints"] = points
+    if visits:
+        payload["visitPoints"] = visits
+    return payload
+
+
+def _saved_site_data(meta: dict) -> dict:
+    """A saved fleet plan's site data, including from before site plugins."""
+    if isinstance(meta.get("siteData"), dict):
+        return meta["siteData"]
+    legacy = {
+        "assigned_tree_indices": meta.get("assignedTreeIndices"),
+        "assigned_aisles": meta.get("assignedAisles"),
+    }
+    return {k: v for k, v in legacy.items() if v is not None}
+
+
 @app.get("/missions")
 def list_missions():
     mission_dir = Path("logs") / "missions"
@@ -565,7 +466,9 @@ def list_missions():
     for request_file in mission_dir.glob("*_request.json"):
         mission_id = request_file.name.replace("_request.json", "")
         xml_file = mission_dir / f"{mission_id}_result.xml"
-        tree_file = mission_dir / f"{mission_id}_tree_points.json"
+        site_file = next(
+            (p for p in site_files(mission_dir, mission_id) if p.exists()), None
+        )
         try:
             with open(request_file, "r", encoding="utf-8") as f:
                 request_data = json.load(f)
@@ -575,7 +478,7 @@ def list_missions():
                     "prompt": request_data.get("text"),
                     "createdAt": request_file.stat().st_mtime,
                     "xmlFile": xml_file.name if xml_file.exists() else None,
-                    "treePointsFile": tree_file.name if tree_file.exists() else None,
+                    "siteFile": site_file.name if site_file else None,
                 }
             )
         except Exception as exc:
@@ -595,25 +498,8 @@ def get_mission(mission_id: str):
     with open(xml_path, "r", encoding="utf-8") as f:
         result = f.read()
 
-    tree_points_payload = None
-    visit_points_payload = None
-    tree_path = mission_dir / f"{mission_id}_tree_points.json"
-    if tree_path.exists():
-        try:
-            with open(tree_path, "r", encoding="utf-8") as f:
-                tree_points = json.load(f)
-            tree_points_payload = _build_tree_points_payload(tree_points)
-            if tree_points_payload:
-                move_ids = _extract_move_to_tree_ids(result)
-                visit_points_payload = _build_visit_points(tree_points, move_ids)
-        except Exception as exc:
-            logger.warning("Failed reading tree points for %s: %s", mission_id, exc)
-
     payload = {"result": result, "mission": {"id": mission_id}}
-    if tree_points_payload:
-        payload["treePoints"] = tree_points_payload
-    if visit_points_payload:
-        payload["visitPoints"] = visit_points_payload
+    payload.update(_map_payload(load_saved_site(mission_dir, mission_id), [result]))
     return payload
 
 
@@ -626,14 +512,8 @@ def send_mission(
     if not xml_path.exists():
         return {"error": "Mission not found"}
 
-    tree_points = None
-    tree_path = mission_dir / f"{mission_id}_tree_points.json"
-    if tree_path.exists():
-        try:
-            with open(tree_path, "r", encoding="utf-8") as f:
-                tree_points = json.load(f)
-        except Exception as exc:
-            logger.warning("Failed reading tree points for %s: %s", mission_id, exc)
+    saved_site = load_saved_site(mission_dir, mission_id)
+    site_payload = saved_site.robot_payload() if saved_site else None
 
     spec = read_mission_spec(mission_dir / f"{mission_id}_ltl.pml")
     mission = mission_spec_payload(mission_id, *spec) if spec else None
@@ -641,7 +521,7 @@ def send_mission(
     allocation_path = mission_dir / f"{mission_id}_allocation.json"
     if fleet_registry is not None and allocation_path.exists():
         dispatch = _resend_fleet_mission(
-            mission_id, mission_dir, allocation_path, tree_points
+            mission_id, mission_dir, allocation_path, site_payload
         )
         if "error" in dispatch:
             return dispatch
@@ -659,7 +539,7 @@ def send_mission(
         nic = NetworkInterface(logger, tcp_host, tcp_port)
         try:
             nic.init_socket()
-            nic.send_file(str(xml_path), frame2_payload(tree_points, mission))
+            nic.send_file(str(xml_path), frame2_payload(site_payload, mission))
             ack = nic.recv_ack()
         finally:
             nic.close_socket()
@@ -676,7 +556,7 @@ def send_mission(
 
 
 def _resend_fleet_mission(
-    mission_id: str, mission_dir: Path, allocation_path: Path, tree_points: Any
+    mission_id: str, mission_dir: Path, allocation_path: Path, site_payload: Any
 ) -> dict:
     """Resend a saved multi-robot mission to wherever those robots are now.
 
@@ -712,8 +592,7 @@ def _resend_fleet_mission(
                 assignment=Assignment(
                     robot_id=robot_id,
                     sub_mission=meta.get("subMission") or "(resend)",
-                    assigned_aisles=meta.get("assignedAisles") or [],
-                    assigned_tree_indices=meta.get("assignedTreeIndices") or [],
+                    site_data=_saved_site_data(meta),
                 ),
             )
         )
@@ -725,7 +604,7 @@ def _resend_fleet_mission(
             + ", ".join(sorted(missing))
         }
 
-    results = fleet_dispatcher.dispatch(plans, robots_by_id, mission_id, tree_points)
+    results = fleet_dispatcher.dispatch(plans, robots_by_id, mission_id, site_payload)
     dispatch = [r.model_dump(mode="json") for r in results]
     for robot_id in missing:
         dispatch.append(
@@ -758,7 +637,7 @@ def delete_missions(payload: dict = Body(default={})):  # type: ignore
         files = [
             mission_dir / f"{mission_id}_request.json",
             mission_dir / f"{mission_id}_result.xml",
-            mission_dir / f"{mission_id}_tree_points.json",
+            *site_files(mission_dir, mission_id),
             mission_dir / f"{mission_id}_ltl.pml",
         ]
         removed_any = False
@@ -867,7 +746,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
 
         context_files: list[str] = []
         context_vars: dict | None = None
-        request_farm_polygon = mission_cfg.get("farm", {}).get("polygon")
+        site = SITE
 
         ltl: bool = bool(validation_cfg.get("ltl_enabled", False))
         spin_path: str = str(verification_cfg.get("spin_path", ""))
@@ -926,51 +805,25 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                     for f in mission_cfg.get("context_files", [])
                 )
 
-            requested_farm_polygon_file = data.get("farmPolygonFile")
-            if isinstance(requested_farm_polygon_file, str):
-                requested_farm_polygon_file = requested_farm_polygon_file.strip()
-            else:
-                requested_farm_polygon_file = ""
-
-            if requested_farm_polygon_file:
-                farm_polygon, farm_polygon_path = _load_farm_polygon(
-                    requested_farm_polygon_file,
-                    str(CONFIG_PATH),
-                    enforce_farm_dir=True,
-                )
-                if farm_polygon is None:
+            # another layout of the configured site, picked in the web UI
+            # ("farmPolygonFile" is what the UI sent before site plugins)
+            requested_option = data.get("siteOption", data.get("farmPolygonFile"))
+            requested_option = (
+                requested_option.strip() if isinstance(requested_option, str) else ""
+            )
+            if requested_option and site is not None:
+                try:
+                    site = site.with_option(requested_option, CONFIG_PATH, logger)
+                except ValueError as exc:
+                    logger.warning("Invalid site option %s: %s", requested_option, exc)
                     yield (
                         json.dumps(
-                            {
-                                "error": "Invalid farm selection: "
-                                f"{requested_farm_polygon_file}"
-                            }
+                            {"error": f"Invalid site selection: {requested_option}"}
                         )
                         + "\n"
                     )
                     return
-                request_farm_polygon = farm_polygon
-                logger.debug("Using requested farm polygon file: %s", farm_polygon_path)
-
-            if request_farm_polygon:
-                tpg = TreePlacementGenerator(
-                    request_farm_polygon["points"],
-                    request_farm_polygon["dimensions"],
-                    perimeter_margin_m=request_farm_polygon.get(
-                        "perimeter_margin_m", 5.0
-                    ),
-                    traversal_axis=request_farm_polygon.get("traversal_axis", "row"),
-                )
-                context_vars = {
-                    "farm_polygon": request_farm_polygon,
-                }
-                logger.debug("Farm polygon points defined are: %s", tpg.polygon_coords)
-                logger.debug("Farm dimensions defined are: %s", tpg.dimensions)
-            else:
-                tpg = None
-                logger.warning(
-                    "No farm polygon found. Assuming we're not dealing with an orchard grid..."
-                )
+                logger.debug("Using site option %s", requested_option)
 
             lint_xml = data.get("lintXml", validation_cfg.get("lint_xml", True))
             if ltl and not spin_path:
@@ -1020,14 +873,14 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             mp = MissionPlanner(
                 planner_config,
                 context_files,
-                tpg,
+                site,
                 logger,
                 context_vars,
             )
         except yaml.YAMLError as exc:
             logger.error(f"Improper YAML config: {exc}")
 
-        tree_points = mp.tree_points or None
+        site_payload = mp.site_payload()
         mission = None
         fleet_payload = None
         plan_files: list[tuple[str, str]] = []
@@ -1057,29 +910,20 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 fleet_result.plans,
                 {r.robot_id: r for r in fleet_robots},
                 mission_id,
-                tree_points,
+                site_payload,
             )
 
             plans_payload = []
-            visit_points_payload = []
             for plan in fleet_result.plans:
                 with open(plan.xml_path, "r") as f:
                     plan_xml = f.read()
                 plan_files.append((plan.robot_id, plan_xml))
-                if tree_points:
-                    move_ids = _extract_move_to_tree_ids(plan_xml)
-                    for point in _build_visit_points(tree_points, move_ids):
-                        # Each robot walks its own route, so order restarts per
-                        # robot rather than pretending there is one path.
-                        point["robotId"] = plan.robot_id
-                        visit_points_payload.append(point)
                 plans_payload.append(
                     {
                         "robotId": plan.robot_id,
                         "schema": plan.matched_schema,
                         "subMission": plan.assignment.sub_mission,
-                        "assignedAisles": plan.assignment.assigned_aisles,
-                        "assignedTreeIndices": plan.assignment.assigned_tree_indices,
+                        "siteData": plan.assignment.site_data,
                         "rationale": plan.assignment.rationale,
                         "xml": plan_xml,
                     }
@@ -1088,8 +932,10 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             # The first plan keeps `result` populated for anything still
             # expecting the single-robot response shape.
             result = plans_payload[0]["xml"]
-            tree_points_payload = (
-                _build_tree_points_payload(tree_points) if tree_points else None
+            map_payload = _map_payload(
+                site,
+                [xml for _, xml in plan_files],
+                [robot_id for robot_id, _ in plan_files],
             )
             fleet_payload = {
                 "plans": plans_payload,
@@ -1110,15 +956,10 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             with open(file_xml_out, "r") as f:
                 result = f.read()
 
-            tree_points_payload = None
-            visit_points_payload = None
-            if tree_points:
-                tree_points_payload = _build_tree_points_payload(tree_points)
-                move_ids = _extract_move_to_tree_ids(result)
-                visit_points_payload = _build_visit_points(tree_points, move_ids)
+            map_payload = _map_payload(site, [result])
 
             mission = planner_mission_payload(mp, mission_id)
-            payload = frame2_payload(tree_points, mission)
+            payload = frame2_payload(site_payload, mission)
 
             if len(fleet_robots) == 1:
                 # one robot online: send the verified mission to its endpoint
@@ -1186,17 +1027,13 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             if mission is not None:
                 write_mission_spec(mission_dir / f"{mission_id}_ltl.pml", mission)
 
-            tree_path = None
-            if tree_points is not None:
-                tree_path = mission_dir / f"{mission_id}_tree_points.json"
-                with open(tree_path, "w", encoding="utf-8") as f:
-                    json.dump(tree_points, f, indent=2)
+            site_path = save_site(site, mission_dir, mission_id)
 
             log_entry["mission"] = {
                 "id": mission_id,
                 "requestFile": request_path.name,
                 "xmlFile": xml_path.name,
-                "treePointsFile": tree_path.name if tree_path else None,
+                "siteFile": site_path.name if site_path else None,
                 "allocationFile": allocation_file,
             }
             mission_meta = {
@@ -1204,7 +1041,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 "prompt": text,
                 "createdAt": now,
                 "xmlFile": xml_path.name,
-                "treePointsFile": tree_path.name if tree_path else None,
+                "siteFile": site_path.name if site_path else None,
                 "allocationFile": allocation_file,
                 "robotFiles": robot_files,
             }
@@ -1214,10 +1051,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
             f.write(json.dumps(log_entry) + "\n")
 
         payload = {"result": result}
-        if tree_points_payload:
-            payload["treePoints"] = tree_points_payload
-        if visit_points_payload:
-            payload["visitPoints"] = visit_points_payload
+        payload.update(map_payload)
         if mission_meta:
             payload["mission"] = mission_meta
         if fleet_payload:

@@ -131,8 +131,7 @@ def make_plan(robot_id, tmp_path, sub_mission="Sample every tree in rows 1-2."):
         assignment=Assignment(
             robot_id=robot_id,
             sub_mission=sub_mission,
-            assigned_aisles=[1, 2],
-            assigned_tree_indices=[1, 2, 3],
+            site_data={"assigned_aisles": [1, 2], "assigned_tree_indices": [1, 2, 3]},
         ),
     )
 
@@ -167,14 +166,14 @@ def test_dispatch_round_trip(discovery, robots, logger, tmp_path):
     assert wait_for(lambda: len(registry.eligible()) == 1)
 
     plan = make_plan("amiga-01", tmp_path)
-    tree_points = {
+    site_payload = {
         "traversal_axis": "row",
         "trees": [{"tree_index": 1, "row": 1, "col": 1, "lat": 37.0, "lon": -120.0}],
         "aisle_entrances": [],
         "aisle_to_entrance_indices": {},
     }
     results = FleetDispatcher(logger).dispatch(
-        [plan], {r.robot_id: r for r in registry.eligible()}, "m-1", tree_points
+        [plan], {r.robot_id: r for r in registry.eligible()}, "m-1", site_payload
     )
 
     assert len(results) == 1

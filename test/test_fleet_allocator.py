@@ -9,11 +9,16 @@ import pytest
 from gpt_mission_planner.fleet.allocator import (
     FleetAllocator,
     _extract_json,
-    orchard_summary,
-    suggest_partition,
+    robot_roster,
 )
 from gpt_mission_planner.fleet.models import AllocationPlan
 from gpt_mission_planner.fleet.registry import RobotRecord
+from gpt_mission_planner.sites.orchard import OrchardSite
+from gpt_mission_planner.sites.orchard.allocation import (
+    index_runs,
+    orchard_summary,
+    suggest_partition,
+)
 
 
 def make_tree_points(rows=4, cols=6, axis="row"):
@@ -184,14 +189,18 @@ def test_two_robots_are_allocated_from_model_output(logger):
                 {
                     "robot_id": "amiga-01",
                     "sub_mission": "Sample every tree in rows 1-2.",
-                    "assigned_aisles": [1],
-                    "assigned_tree_indices": list(range(1, 13)),
+                    "site_data": {
+                        "assigned_aisles": [1],
+                        "assigned_tree_indices": list(range(1, 13)),
+                    },
                 },
                 {
                     "robot_id": "amiga-02",
                     "sub_mission": "Sample every tree in rows 3-4.",
-                    "assigned_aisles": [3],
-                    "assigned_tree_indices": list(range(13, 25)),
+                    "site_data": {
+                        "assigned_aisles": [3],
+                        "assigned_tree_indices": list(range(13, 25)),
+                    },
                 },
             ],
             "unassigned_reason": None,
@@ -202,9 +211,10 @@ def test_two_robots_are_allocated_from_model_output(logger):
         gpt,
         "Sample all 24 trees.",
         [make_robot("amiga-01"), make_robot("amiga-02")],
-        make_tree_points(),
+        OrchardSite(make_tree_points()),
     )
     assert [a.robot_id for a in plan.assignments] == ["amiga-01", "amiga-02"]
+    assert plan.assignments[1].site_data["assigned_aisles"] == [3]
     # The precomputed split is offered to the model rather than left to it.
     assert "SUGGESTED BALANCED SPLIT" in gpt.prompts[0]
     assert "amiga-01" in gpt.prompts[0] and "amiga-02" in gpt.prompts[0]
@@ -244,18 +254,142 @@ def test_duplicate_robot_is_rejected(logger):
         allocator._check_plan(plan, {"amiga-01", "amiga-02"})
 
 
-def test_shared_aisle_is_rejected(logger):
-    allocator = FleetAllocator(logger)
-    plan = AllocationPlan.model_validate(
+def shared_aisle_plan():
+    return AllocationPlan.model_validate(
         {
             "assignments": [
-                {"robot_id": "amiga-01", "sub_mission": "A", "assigned_aisles": [1, 2]},
-                {"robot_id": "amiga-02", "sub_mission": "B", "assigned_aisles": [2, 3]},
+                {
+                    "robot_id": "amiga-01",
+                    "sub_mission": "A",
+                    "site_data": {"assigned_aisles": [1, 2]},
+                },
+                {
+                    "robot_id": "amiga-02",
+                    "sub_mission": "B",
+                    "site_data": {"assigned_aisles": [2, 3]},
+                },
             ]
         }
     )
+
+
+def test_shared_aisle_is_rejected_by_the_orchard_site(logger):
+    allocator = FleetAllocator(logger)
     with pytest.raises(ValueError, match="never share an aisle"):
-        allocator._check_plan(plan, {"amiga-01", "amiga-02"})
+        allocator._check_plan(
+            shared_aisle_plan(),
+            {"amiga-01", "amiga-02"},
+            OrchardSite(make_tree_points()),
+        )
+
+
+def test_aisles_mean_nothing_without_a_site(logger):
+    """Aisles are the orchard's; the generic allocator does not check them."""
+    FleetAllocator(logger)._check_plan(shared_aisle_plan(), {"amiga-01", "amiga-02"})
+
+
+def test_orchard_site_fills_in_its_keys(logger):
+    plan = AllocationPlan.model_validate(
+        {
+            "assignments": [
+                {"robot_id": "amiga-01", "sub_mission": "A", "site_data": None},
+                {
+                    "robot_id": "amiga-02",
+                    "sub_mission": "B",
+                    "site_data": {"assigned_aisles": ["4"]},
+                },
+            ]
+        }
+    )
+    OrchardSite(make_tree_points()).check_allocation(plan)
+    assert plan.assignments[0].site_data == {
+        "assigned_tree_indices": [],
+        "assigned_aisles": [],
+    }
+    assert plan.assignments[1].site_data["assigned_aisles"] == [4]
+
+
+def tree_plan(first, second):
+    return AllocationPlan.model_validate(
+        {
+            "assignments": [
+                {
+                    "robot_id": "amiga-01",
+                    "sub_mission": "A",
+                    "site_data": {"assigned_tree_indices": first},
+                },
+                {
+                    "robot_id": "amiga-02",
+                    "sub_mission": "B",
+                    "site_data": {"assigned_tree_indices": second},
+                },
+            ]
+        }
+    )
+
+
+def test_orchard_site_rejects_a_tree_given_to_two_robots(logger):
+    with pytest.raises(ValueError, match="Tree 3 is assigned to both"):
+        OrchardSite(make_tree_points()).check_allocation(tree_plan([1, 2, 3], [3, 4]))
+
+
+def test_orchard_site_rejects_a_tree_not_in_the_orchard(logger):
+    # 4 x 6 = 24 trees
+    with pytest.raises(
+        ValueError, match=r"Tree 25 .* not in the orchard \(tree_index 1-24\)"
+    ):
+        OrchardSite(make_tree_points()).check_allocation(tree_plan([1], [25]))
+
+
+def test_split_by_row_still_shows_one_range_per_block():
+    prompt = OrchardSite(make_tree_points()).allocation_prompt(
+        "Sample every tree.",
+        robot_roster([make_robot("amiga-01"), make_robot("amiga-02")]),
+    )
+    assert "- rows 1-2: 12 trees (tree_index 1-12)" in prompt
+    assert "- rows 3-4: 12 trees (tree_index 13-24)" in prompt
+
+
+def test_index_runs():
+    assert index_runs([]) == ""
+    assert index_runs([5]) == "5"
+    assert index_runs([11, 1, 2, 3, 9, 10, 13]) == "1-3, 9-11, 13"
+
+
+def test_orchard_site_rejects_non_integer_aisles(logger):
+    plan = AllocationPlan.model_validate(
+        {
+            "assignments": [
+                {
+                    "robot_id": "amiga-01",
+                    "sub_mission": "A",
+                    "site_data": {"assigned_aisles": ["north"]},
+                }
+            ]
+        }
+    )
+    with pytest.raises(ValueError, match="list of integers"):
+        OrchardSite(make_tree_points()).check_allocation(plan)
+
+
+def test_without_a_site_the_generic_split_is_used(logger):
+    response = json.dumps(
+        {
+            "assignments": [
+                {"robot_id": "a", "sub_mission": "Fetch the cup."},
+                {"robot_id": "b", "sub_mission": "Fetch the plate."},
+            ]
+        }
+    )
+    gpt = FakeGPT([response])
+    plan = FleetAllocator(logger).allocate(
+        gpt, "Fetch the cup and the plate.", [make_robot("a"), make_robot("b")]
+    )
+    assert [a.site_data for a in plan.assignments] == [{}, {}]
+    prompt = gpt.prompts[0]
+    assert "Fetch the cup and the plate." in prompt
+    for orchard_word in ("aisle", "tree_index", "ORCHARD", "site_data"):
+        assert orchard_word not in prompt
 
 
 def test_empty_allocation_needs_a_reason(logger):
@@ -366,7 +500,7 @@ def test_run_fleet_allocates_on_its_own_session(logger, tmp_path):
     mp.logger = logger
     mp.ltl = False
     mp.max_retries = 3
-    mp.tree_points = None
+    mp.site = None
     mp.log_directory = str(tmp_path)
     mp.last_matched_schema = None
     mp.gpt = XmlOnlyGPT()

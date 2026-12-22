@@ -63,7 +63,7 @@ Containers already solve dependency isolation for ROS 2 [@zhang_distributed_2022
 | Check before execution   | Tool-level parameter checks | None described          | XML syntax, action list | XSD, with LLM retry          |
 | Formal verification      | No                          | No                      | No                      | Optional (LTL, SPIN, Spot)   |
 | Multi-robot allocation   | Not demonstrated            | Not described           | Not described           | Yes, with fleet discovery    |
-| Operator interface       | CLI, web GUI                | Chat                    | Not described           | Web (text, voice), CLI       |
+| Operator interface       | CLI, web GUI                | Chat                    | Not described           | Web (text, voice; map for GNSS sites), CLI |
 
 : Comparison with tools that connect LLMs to ROS robots, from the papers that describe them.\label{tab:compare}
 
@@ -78,11 +78,11 @@ The design, inspired by the IEEE Standard for Robot Task Representation [@noauth
 GPTMissionPlanner is a Python package, installed with `pip` from a PEP 621 `pyproject.toml`, and a Docker image that includes every dependency, so any host can run it despite the ROS 2 dependence on the operating system.
 A FastAPI [@Ramirez_FastAPI] server provides the browser-based operator interface, a second HTTP service lets robots register, and a TCP link delivers each mission to a ROS 2 receiver on the robot, which loads the tree into BT.CPP and executes it; our companion robot-side system [@zuzuarregui2026tfr] is one such receiver.
 A Python core (`MissionPlanner`) holds the planning pipeline, and both the web server and the command-line interface call it.
-The planner has four layers: interface (web server and Whisper speech-to-text [@radford2023whisper; @fasterwhisper]), context (Jinja2 [@jinja2] prompt templates with the robot schema and site description), planning (LLM agent, schema check, optional verification), and fleet and delivery (robot registry and network module).
+The planner has four layers: interface (web server and Whisper speech-to-text [@radford2023whisper; @fasterwhisper]), context (Jinja2 [@jinja2] prompt templates with the robot schema and the site description from a site plugin), planning (LLM agent, schema check, optional verification), and fleet and delivery (robot registry and network module).
 \autoref{fig:architecture} shows how data flows through these layers for a single robot; \autoref{fig:loop} shows the schema check and verification, and the robot registry is described under fleet operation below.
-Pytest tests cover XML validation, the Promela model and SPIN verification, the fleet registry and allocator, the network interface, and an example robot.
+Pytest tests cover XML validation, the Promela model and SPIN verification, the fleet registry and allocator, the site plugins, the network interface, and an example robot.
 
-![Data flow for a single robot: (1) web server; (2) Whisper speech-to-text; (3) context module; (4) LLM agent that produces (5) an XML plan; (6) orchard management, which produces the mission view for the client display (8) and (7) the estimated farm layout, sent to the robot with the plan; (9) network module for HTTP and TCP messages to users and robots.\label{fig:architecture}](figures/architecture.png){ width=100% }
+![Data flow for a single robot: (1) web server; (2) Whisper speech-to-text; (3) context module; (4) LLM agent that produces (5) an XML plan; (6) the site plugin, here the orchard, which produces the mission view for the client display (8) and (7) the estimated farm layout, sent to the robot with the plan; (9) network module for HTTP and TCP messages to users and robots.\label{fig:architecture}](figures/architecture.png){ width=100% }
 
 *The schema is the robot interface.*
 The XML schema definition (XSD) of a robot lists its action primitives, constrains the LLM output to missions that BT.CPP can load, and documents the robot interface.
@@ -99,11 +99,12 @@ SPIN and Spot are built into the image, and one configuration setting (`ltl_enab
 
 ![The planning loop. Every failure returns to the agent that caused it, up to a configurable number of retries.\label{fig:loop}](figures/planning_loop.png){ width=100% }
 
-*Site context is condensed before it reaches the LLM.*
-Raw GPS data for an orchard is too large for the LLM context window.
-The operator supplies a GPS polygon of the site, and the planner derives working areas, row orientations, perimeter margins, and tree placement from it.
-Only this condensed context goes into the prompt.
-The orchard module is optional; our manipulator deployment does not use it.
+*Site knowledge is a plugin.*
+The core knows robots only through their schemas and makes no assumption about the site.
+A site plugin supplies what is specific to a kind of site: its layout and rules for the prompt, the data sent to the robot with each mission, the rules for dividing a fleet mission, and the map shown to the operator. The packaged system prompt names no robot or site. Plugins register through a Python entry point and are selected in the configuration.
+Without a plugin, the planner plans from the schema and plain-text context alone, as in the example robot.
+The orchard plugin, used in all our deployments, condenses the site before it reaches the LLM, because raw GPS data for an orchard is too large for the context window: from the operator's GPS polygon it derives tree placement, rows, aisles, and perimeter margins, and it assigns whole aisles to each robot of a fleet.
+Our manipulator deployment uses no site plugin.
 
 *The model is a configuration choice.*
 All LLM calls go through LiteLLM [@litellm], so one configuration file selects a cloud model, a local model behind an OpenAI-compatible endpoint (for example, vLLM [@kwon2023vllm]), or an automatic mode that falls back to the local model without internet access.
@@ -120,6 +121,7 @@ The repository documents this contract and includes a mock robot.
 The planner generates a complete mission before execution and uses no real-time robot or perception feedback.
 Formal verification is not yet available for multi-robot missions; only the schema check applies.
 LLM outputs are not deterministic, so the planner logs each request and mission by default.
+Only the orchard site plugin has been used in the field; the plugin interface has not yet been used with other kinds of site.
 
 # Research impact statement
 

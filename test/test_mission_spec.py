@@ -36,11 +36,11 @@ def test_resend_sends_the_same_spec(tmp_path):
     assert read_mission_spec(tmp_path / "missing_ltl.pml") is None
 
 
-def test_frame2_with_and_without_orchard():
+def test_frame2_with_and_without_a_site():
     mission = mission_spec_payload("m1", MACROS, LTL)
-    trees = {"trees": [{"tree_index": 1}]}
-    assert frame2_payload(trees, mission) == {**trees, "mission": mission}
-    assert "mission" not in trees  # the saved tree points are not changed
-    assert frame2_payload(None, mission) == {"trees": [], "mission": mission}
-    assert frame2_payload(trees, None) is trees
+    site = {"trees": [{"tree_index": 1}]}
+    assert frame2_payload(site, mission) == {**site, "mission": mission}
+    assert "mission" not in site  # the saved site payload is not changed
+    assert frame2_payload(None, mission) == {"mission": mission}
+    assert frame2_payload(site, None) is site
     assert frame2_payload(None, None) is None

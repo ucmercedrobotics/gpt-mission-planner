@@ -40,9 +40,12 @@ mission:
   schema_paths:
     - "schemas/amiga_btcpp.xsd"
   context_files:
-    - "resources/context/prompts/mission_planner/wheeled/orchard.j2"
     - "resources/context/prompts/mission_planner/manipulators/kinova.txt"
-  farm:
+  # The site plugin: what the planner knows about where the robots work.
+  # This default is our orchard demo (GPS polygon, rows, aisles; web map).
+  # Remove `site` to plan from the robot schemas alone. docs/adding_a_site.md
+  site:
+    type: orchard
     polygon_file: "farm_polygons/reza_medium.yaml"
 
 network:

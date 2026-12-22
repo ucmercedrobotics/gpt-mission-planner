@@ -20,7 +20,7 @@ from gpt_mission_planner.utils.xml_utils import (
 )
 from gpt_mission_planner.utils.spot_utils import duplicate_task_names
 from gpt_mission_planner.utils.log_utils import block
-from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.sites.base import Site
 from gpt_mission_planner.fleet.schema_index import schema_path
 
 INTERNET_CHECK_HOST: str = "1.1.1.1"
@@ -122,28 +122,24 @@ class MissionPlanner:
         self,
         config: MissionPlannerConfig,
         context_files: list[str],
-        tpg: TreePlacementGenerator,
+        site: Site | None,
         logger: logging.Logger,
         context_vars: dict | None = None,
     ):
         # logger instance
         self.logger: logging.Logger = logger
         self.config: MissionPlannerConfig = config
-        # set schema and farm file paths
+        # set schema and context file paths
         self.schema_paths: list[str] = self.config.schema_paths
         self.lint_xml: bool = self.config.lint_xml
+        # the site plugin (None: plan from the robot schemas alone); it adds
+        # its own context files, before the robot's
+        self.site: Site | None = site
+        if site is not None:
+            context_files = self._site_context_files(site, context_files)
+            context_vars = {**(context_vars or {}), **site.prompt_vars()}
         self.context_files: list[str] = context_files
         self.context_vars: dict | None = context_vars
-        # tree placement generator init
-        if tpg is not None:
-            self.tree_points: dict[str, Any] = tpg.generate_tree_payload()
-            if self.context_vars is not None:
-                self.context_vars["tree_points"] = self.tree_points
-        else:
-            self.logger.warning(
-                "No tree placement generator found. Assuming non-orchard environment..."
-            )
-            self.tree_points = {}
         # logging GPT output folder, make if not there
         self.log_directory: str = self.config.log_directory
         os.makedirs(self.log_directory, mode=0o777, exist_ok=True)
@@ -275,16 +271,37 @@ class MissionPlanner:
             )
             return False
 
+    def _site_context_files(self, site: Site, configured: list[str]) -> list[str]:
+        """The site's context files, then the configured ones, without the files
+        the site took over (configs written before it listed them itself)."""
+        kept = []
+        for path in configured:
+            if str(path).replace("\\", "/").endswith(site.replaces_context_files or ()):
+                self.logger.info(
+                    "Context file %s is now part of the %s site; remove it from "
+                    "mission.context_files.",
+                    path,
+                    site.type_name,
+                )
+                continue
+            kept.append(path)
+        return list(dict.fromkeys([*site.context_files(), *kept]))
+
+    def site_payload(self) -> dict[str, Any] | None:
+        """The site's frame-2 JSON for the robot, or None without a site."""
+        return self.site.robot_payload() if self.site is not None else None
+
     def _capture_payload(self, xml_out: str) -> str:
-        """Log the entire wire payload (XML + tree-points JSON), not just the XML.
+        """Log the entire wire payload (XML + site JSON), not just the XML.
 
         Mirrors what `NetworkInterface.send_file` actually puts on the socket, so
         the capture in `self.log_directory` can be inspected/replayed with
         `scripts/bin_to_kml.py`.
         """
         chunks = [xml_out.encode("utf-8")]
-        if self.tree_points:
-            chunks.append(json.dumps(self.tree_points).encode("utf-8"))
+        site_payload = self.site_payload()
+        if site_payload:
+            chunks.append(json.dumps(site_payload).encode("utf-8"))
         return write_out_binary_file(self.log_directory, chunks)
 
     def set_schema_paths(self, schema_paths: list[str]) -> None:
@@ -480,7 +497,7 @@ class MissionPlanner:
         demands XML, and models follow it over a user turn asking for JSON.
         Each robot's plan then runs as a sequence of turns on the mission
         session: the expensive prefix (system prompt, the deduplicated schemas,
-        the orchard map) is already in `self.gpt` from __init__, so they are
+        the site context) is already in `self.gpt` from __init__, so they are
         cheap follow-ups. Because context accumulates, each robot's turn can
         see the plans written for the robots before it, which is what keeps
         them from covering the same ground.
@@ -502,7 +519,7 @@ class MissionPlanner:
         allocator = FleetAllocator(self.logger, max_retries=self.max_retries)
         try:
             allocation = allocator.allocate(
-                self.allocator_gpt, prompt, robots, self.tree_points
+                self.allocator_gpt, prompt, robots, self.site
             )
         finally:
             # Each mission's allocation starts from the bare system prompt.

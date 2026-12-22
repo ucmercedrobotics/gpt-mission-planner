@@ -75,24 +75,26 @@ The design, inspired by the IEEE Standard for Robot Task Representation [@noauth
 
 # Software design
 
-GPTMissionPlanner is a Python application that runs in one Docker container, so any host can run it despite the ROS 2 dependence on the operating system.
+GPTMissionPlanner is a Python package, installed with `pip` from a PEP 621 `pyproject.toml`, and a Docker image that includes every dependency, so any host can run it despite the ROS 2 dependence on the operating system.
 A FastAPI [@Ramirez_FastAPI] server provides the browser-based operator interface, a second HTTP service lets robots register, and a TCP link delivers each mission to a ROS 2 receiver on the robot, which loads the tree into BT.CPP and executes it; our companion robot-side system [@zuzuarregui2026tfr] is one such receiver.
 A Python core (`MissionPlanner`) holds the planning pipeline, and both the web server and the command-line interface call it.
 The planner has four layers: interface (web server and Whisper speech-to-text [@radford2023whisper; @fasterwhisper]), context (Jinja2 [@jinja2] prompt templates with the robot schema and site description), planning (LLM agent, schema check, optional verification), and fleet and delivery (robot registry and network module).
 \autoref{fig:architecture} shows how data flows through these layers for a single robot; \autoref{fig:loop} shows the schema check and verification, and the robot registry is described under fleet operation below.
-Pytest tests cover XML validation, the fleet registry and allocator, and the network interface.
+Pytest tests cover XML validation, the Promela model and SPIN verification, the fleet registry and allocator, the network interface, and an example robot.
 
 ![Data flow for a single robot: (1) web server; (2) Whisper speech-to-text; (3) context module; (4) LLM agent that produces (5) an XML plan; (6) orchard management, which produces the mission view for the client display (8) and (7) the estimated farm layout, sent to the robot with the plan; (9) network module for HTTP and TCP messages to users and robots.\label{fig:architecture}](figures/architecture.png){ width=100% }
 
 *The schema is the robot interface.*
 The XML schema definition (XSD) of a robot lists its action primitives, constrains the LLM output to missions that BT.CPP can load, and documents the robot interface.
 If a mission fails validation, the planner returns the validator error to the LLM and asks for a new plan, up to a configurable number of retries (\autoref{fig:loop}).
-An integrator writes the XSD and the BT.CPP nodes once per robot.
-The schemas for our robots (a Bonsai Robotics Amiga, a Kinova Gen3, and a Clearpath Husky) are in a separate repository [@gpt_mp_schemas], included as a git submodule.
+An integrator writes the XSD and the BT.CPP nodes once per robot, without changing the planner's code; the repository includes a guide and a minimal example robot, which the tests check end to end.
+The schemas for our robots (a Bonsai Robotics Amiga and a Kinova Gen3) are in a separate repository [@gpt_mp_schemas], included as a git submodule.
 
 *Formal verification is optional.*
 When enabled, a second LLM agent writes a linear temporal logic (LTL) formula for the request, the SPIN model checker [@SPINBook] checks a Promela model of the mission against it, Spot [@duretlutz2022spot] translates the formula into an automaton and generates example runs from it, and an arbiter LLM checks that these runs agree with the request.
 This step implements the method of @zuzuarregui2025asyouwish.
+The Promela model is built from the actions in the robot's schema, and a mission node that the model cannot represent fails verification and returns to the LLM instead of being left out of the model.
+The model assumes that actions succeed, so it checks the logic of the plan, not its behavior when an action fails.
 SPIN and Spot are built into the image, and one configuration setting (`ltl_enabled`) turns verification on or off, since it is needed only in secure or safety-critical settings.
 
 ![The planning loop. Every failure returns to the agent that caused it, up to a configurable number of retries.\label{fig:loop}](figures/planning_loop.png){ width=100% }
@@ -105,6 +107,7 @@ The orchard module is optional; our manipulator deployment does not use it.
 
 *The model is a configuration choice.*
 All LLM calls go through LiteLLM [@litellm], so one configuration file selects a cloud model, a local model behind an OpenAI-compatible endpoint (for example, vLLM [@kwon2023vllm]), or an automatic mode that falls back to the local model without internet access.
+The default configuration uses OpenAI and Anthropic models, but no provider is required: users supply their own key for any provider that LiteLLM supports, and the planner checks at startup that every configured model has one.
 With a local LLM and in-container transcription, the planner needs no internet connection.
 
 *Fleet operation keeps a single-robot fallback.*

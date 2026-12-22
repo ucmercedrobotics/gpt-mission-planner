@@ -558,8 +558,11 @@ const fetchSchemas = async () => {
       option.textContent = schema;
       schemaSelect.appendChild(option);
     });
-    if (currentSelection && Array.from(schemaSelect.options).some((o) => o.value === currentSelection)) {
+    const hasOption = (value) => Array.from(schemaSelect.options).some((o) => o.value === value);
+    if (currentSelection && hasOption(currentSelection)) {
       schemaSelect.value = currentSelection;
+    } else if (data.selected && hasOption(data.selected)) {
+      schemaSelect.value = data.selected;
     }
   } catch (err) {
     setStatus("Failed to load schemas");

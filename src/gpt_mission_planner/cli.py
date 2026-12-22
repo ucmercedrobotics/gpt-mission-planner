@@ -10,7 +10,11 @@ import click
 from dotenv import load_dotenv
 
 from gpt_mission_planner import __version__
-from gpt_mission_planner.paths import CONFIG_ENV_VAR, resolve_path
+from gpt_mission_planner.paths import (
+    CONFIG_ENV_VAR,
+    resolve_path,
+    resolve_system_prompt,
+)
 from gpt_mission_planner.paths import config_path as config_path_for
 from gpt_mission_planner.mission_planner import (
     MissionPlanner,
@@ -89,6 +93,9 @@ def run(config: str | None):
         if ltl:
             require_verification_tools(spin_path)
         require_model_credentials(model_routing, ltl, human_review)
+        system_prompt = resolve_system_prompt(
+            generation_cfg.get("system_prompt"), config_path
+        )
     except RuntimeError as exc:
         raise click.ClickException(f"{exc}\n(config: {config_path})")
 
@@ -156,6 +163,7 @@ def run(config: str | None):
             example_runs=example_runs,
             log_directory=mission_cfg["log_directory"],
             model_routing=model_routing,
+            system_prompt=system_prompt,
         )
 
         mp: MissionPlanner = MissionPlanner(

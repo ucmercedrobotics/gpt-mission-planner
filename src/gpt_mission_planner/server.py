@@ -33,7 +33,11 @@ from gpt_mission_planner.fleet.config import (
     load_fleet_config,
 )
 from gpt_mission_planner.fleet.dispatcher import FleetDispatcher
-from gpt_mission_planner.fleet.schema_index import list_schema_stems, schema_path
+from gpt_mission_planner.fleet.schema_index import (
+    list_schema_stems,
+    schema_path,
+    schema_stem,
+)
 from gpt_mission_planner.fleet.service import robot_views, start_fleet_service
 from gpt_mission_planner.utils.log_utils import setup_logging
 from gpt_mission_planner.utils.mission_spec import (
@@ -45,7 +49,13 @@ from gpt_mission_planner.utils.mission_spec import (
 )
 from gpt_mission_planner.utils.os_utils import require_verification_tools
 from gpt_mission_planner.paths import CONFIG_DIR as PACKAGED_CONFIG_DIR
-from gpt_mission_planner.paths import CONTEXT_DIR, WEB_DIR, config_path, resolve_path
+from gpt_mission_planner.paths import (
+    CONTEXT_DIR,
+    WEB_DIR,
+    config_path,
+    resolve_path,
+    resolve_system_prompt,
+)
 
 host = os.getenv("HOST", "127.0.0.1")
 port = int(os.getenv("PORT", 8002))
@@ -93,6 +103,7 @@ require_model_credentials(
     ModelRoutingConfig.from_config(routing_cfg, endpoints_cfg, logger),
     bool(validation_cfg.get("ltl_enabled", False)),
 )
+SYSTEM_PROMPT = resolve_system_prompt(generation_cfg.get("system_prompt"), CONFIG_PATH)
 
 # Robots register against a dedicated port so the address they are configured
 # with does not depend on whether the operator launched the web app or the CLI.
@@ -107,6 +118,22 @@ if fleet_registry is not None:
 
 def _resolve_config_path(config_path: str, candidate: str) -> Path:
     return resolve_path(candidate, config_path)
+
+
+def _own_context_files() -> dict[str, Path]:
+    """Context files from the config that are not packaged prompts (a robot's
+    own, e.g. context/my_robot.txt), by the name the config gives them."""
+    configured = mission_cfg.get("context_files") or []
+    if isinstance(configured, str):
+        configured = [configured]
+    own: dict[str, Path] = {}
+    for name in configured:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        path = _resolve_config_path(str(CONFIG_PATH), name)
+        if path.is_file() and CONTEXT_DIR not in path.parents:
+            own[name] = path
+    return own
 
 
 def _load_farm_polygon(
@@ -417,11 +444,16 @@ async def get_context_files():
             return {"files": [], "selected": selected_context}
 
         files = sorted({path.name for path in PROMPTS_DIR.rglob("*") if path.is_file()})
+        own_files = _own_context_files()
+        files = list(own_files) + files
+        selected_context.extend(own_files)
         available_files = set(files)
 
         if isinstance(configured_context_files, list):
             for configured_file in configured_context_files:
                 if not isinstance(configured_file, str) or not configured_file.strip():
+                    continue
+                if configured_file in own_files:
                     continue
 
                 resolved_path = _resolve_config_path(str(CONFIG_PATH), configured_file)
@@ -484,10 +516,14 @@ async def get_farm_polygons():
 @app.get("/schemas")
 async def get_schemas():
     try:
-        return {"schemas": list_schema_stems()}
+        schemas = list_schema_stems()
+        # the config's robot, so the page starts with it rather than the first one
+        configured = [schema_stem(p) for p in mission_cfg.get("schema_paths") or []]
+        selected = next((s for s in configured if s in schemas), None)
+        return {"schemas": schemas, "selected": selected}
     except Exception as e:
         logger.error(f"Error getting schemas: {e}")
-        return {"schemas": []}
+        return {"schemas": [], "selected": None}
 
 
 @app.get("/robots")
@@ -849,8 +885,13 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 if isinstance(requested_files, str):
                     requested_files = [requested_files]
 
+                own_files = _own_context_files()
                 for filename in requested_files:
                     if not filename:
+                        continue
+
+                    if filename in own_files:
+                        context_files.append(str(own_files[filename]))
                         continue
 
                     if "/" in filename or "\\" in filename:
@@ -973,6 +1014,7 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                 model_routing=ModelRoutingConfig.from_config(
                     routing_cfg, endpoints_cfg, logger
                 ),
+                system_prompt=SYSTEM_PROMPT,
             )
 
             mp = MissionPlanner(

@@ -10,6 +10,8 @@ planner:
   generation:
     max_tokens: 10000
     reasoning_effort: high
+    # a packaged prompt, or the path of a .j2 file (see experiments/)
+    system_prompt: "default"
   validation:
     lint_xml: true
     ltl_enabled: false

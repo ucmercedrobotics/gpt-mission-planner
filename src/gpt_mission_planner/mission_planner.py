@@ -113,6 +113,8 @@ class MissionPlannerConfig:
     human_review: bool = False
     # number of accepting runs sampled from the automaton for review
     example_runs: int = 5
+    # mission system prompt: a packaged name, or the path of a .j2 file
+    system_prompt: str = "default"
 
 
 class MissionPlanner:
@@ -188,6 +190,7 @@ class MissionPlanner:
             selected_model,
             self.config.max_tokens,
             reasoning_effort=self.config.reasoning_effort,
+            context_template=self.config.system_prompt,
             api_base=selected_api_base,
             name="mission",
         )
@@ -322,7 +325,6 @@ class MissionPlanner:
         self.ltl_valid = False
         self.mission_spec = None
 
-    # TODO stream response
     def run(self, prompt: str) -> Optional[str]:
         """Plan a mission; return the XML path, or None if it did not pass every check."""
         ret: bool = False
@@ -383,13 +385,23 @@ class MissionPlanner:
 
             # if we're formally verifying
             if self.ltl:
+                from gpt_mission_planner.promela_compiler import PromelaCompileError
                 from gpt_mission_planner.utils.spot_utils import match_macros
 
                 self.logger.info("Compiling XML mission to Promela")
                 # from the mission output, create an XML tree
                 self.promela.init_xml_tree(xml_out)
                 # generate promela string that defines mission/system
-                promela_string: str = self.promela.parse_code()
+                try:
+                    promela_string: str = self.promela.parse_code()
+                except PromelaCompileError as e:
+                    # a node the model cannot represent: the XML must change
+                    xml_input = str(e)
+                    self.logger.warning(block("XML cannot be verified", xml_input))
+                    self.xml_valid = False
+                    self.retry += 1
+                    ret = False
+                    continue
                 # point each goal macro at the XML task of the same name
                 match = match_macros(
                     macros, xml_out, self.promela.get_globals(), ltl_out

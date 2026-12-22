@@ -9,8 +9,12 @@ FLEET_PORT ?= 8003
 MISSION_PORT ?= 12346
 TARGET ?= prod
 CACHE_DIR ?= ./logs/.cache
-# your own config (./gmp.yaml), mounted into the container when present
-CONFIG_MOUNT := $(if $(wildcard gmp.yaml),-v ./gmp.yaml:/${WORKSPACE}/gmp.yaml:Z)
+# your own config, robot schemas and context (./gmp.yaml, ./schemas, ./context),
+# and the paper prompts (./experiments), mounted into the container when present
+USER_MOUNTS := $(if $(wildcard gmp.yaml),-v ./gmp.yaml:/${WORKSPACE}/gmp.yaml:Z) \
+	$(if $(wildcard schemas),-v ./schemas:/${WORKSPACE}/schemas:Z) \
+	$(if $(wildcard context),-v ./context:/${WORKSPACE}/context:Z) \
+	$(if $(wildcard experiments),-v ./experiments:/${WORKSPACE}/experiments:Z)
 
 # set PLATFORM to linux/arm64 on silicon mac, otherwise linux/amd64
 ARCH := $(shell uname -m)
@@ -45,7 +49,7 @@ bash:
 		-v ./logs:/${WORKSPACE}/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \
 		-v ./test:/${WORKSPACE}/test:Z \
-		${CONFIG_MOUNT} \
+		${USER_MOUNTS} \
 		--env-file .env \
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \
@@ -74,7 +78,7 @@ prod:
 		--platform=$(PLATFORM) \
 		-v ./logs:/gpt-mission-planner/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \
-		${CONFIG_MOUNT} \
+		${USER_MOUNTS} \
 		--env-file .env \
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \

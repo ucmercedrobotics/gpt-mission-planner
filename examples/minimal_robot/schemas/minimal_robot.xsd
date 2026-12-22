@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A small fetch robot: what the planner may ask it to do.
+     To make your own robot, copy this file and change only the ActionGroup and
+     the action types at the end. The planner reads the other parts. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+
+    <!-- Mission document: the request, then one behavior tree. -->
+    <xs:element name="root">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="Mission" type="xs:string" />
+                <xs:element ref="BehaviorTree" />
+            </xs:sequence>
+            <xs:attribute name="BTCPP_format" type="xs:integer" use="required" />
+            <xs:attribute name="schema_location" type="xs:string" use="required" />
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="BehaviorTree">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element ref="Sequence" />
+            </xs:sequence>
+            <xs:attribute name="ID" type="xs:string" use="required" />
+        </xs:complexType>
+    </xs:element>
+
+    <!-- Robot actions: one element per action your robot's BehaviorTree.CPP
+         nodes implement, with the same name. Formal verification reads this group. -->
+    <xs:group name="ActionGroup">
+        <xs:choice>
+            <xs:element name="MoveTo" type="moveToType" />
+            <xs:element name="DetectObject" type="detectObjectType" />
+            <xs:element name="PickUp" type="pickUpType" />
+            <xs:element name="Place" type="placeType" />
+        </xs:choice>
+    </xs:group>
+
+    <!-- Conditions: test a value that an action wrote to the blackboard. -->
+    <xs:group name="ConditionGroup">
+        <xs:choice>
+            <xs:element name="CheckValue" type="checkValueType" />
+            <xs:element name="AssertTrue" type="assertTrueType" />
+        </xs:choice>
+    </xs:group>
+
+    <!-- Control nodes: every node here can be formally verified. -->
+    <xs:element name="Sequence" type="BTNodeType" />
+    <xs:element name="Fallback" type="fallbackType" />
+    <xs:element name="IfThenElse" type="ifThenElseType" />
+    <xs:element name="RetryUntilSuccessful" type="retryType" />
+
+    <xs:group name="ControlFlowGroup">
+        <xs:choice>
+            <xs:element ref="Sequence" />
+            <xs:element ref="Fallback" />
+            <xs:element ref="IfThenElse" />
+            <xs:element ref="RetryUntilSuccessful" />
+        </xs:choice>
+    </xs:group>
+
+    <xs:complexType name="BTNodeType">
+        <xs:choice maxOccurs="unbounded">
+            <xs:group ref="ActionGroup" />
+            <xs:group ref="ConditionGroup" />
+            <xs:group ref="ControlFlowGroup" />
+        </xs:choice>
+    </xs:complexType>
+
+    <!-- Fallback: try each Sequence until one succeeds; AlwaysSuccess last
+         means the Fallback never fails. -->
+    <xs:complexType name="fallbackType">
+        <xs:sequence>
+            <xs:element ref="Sequence" maxOccurs="unbounded" />
+            <xs:element name="AlwaysSuccess" minOccurs="0" />
+        </xs:sequence>
+    </xs:complexType>
+
+    <!-- IfThenElse: a condition, the Sequence to run if it holds, the one to run if not. -->
+    <xs:complexType name="ifThenElseType">
+        <xs:sequence>
+            <xs:group ref="ConditionGroup" />
+            <xs:element ref="Sequence" />
+            <xs:element ref="Sequence" />
+        </xs:sequence>
+    </xs:complexType>
+
+    <xs:complexType name="retryType">
+        <xs:sequence>
+            <xs:element ref="Sequence" />
+        </xs:sequence>
+        <xs:attribute name="num_attempts" type="xs:integer" use="required" />
+    </xs:complexType>
+
+    <!-- Action types: the parameters each action takes. Every task needs a
+         unique name, which formal verification uses to find it. -->
+    <xs:complexType name="moveToType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <!-- a named place the robot knows, e.g. "kitchen" -->
+        <xs:attribute name="location" type="xs:string" use="required" />
+    </xs:complexType>
+
+    <xs:complexType name="detectObjectType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <xs:attribute name="object" type="xs:string" use="required" />
+        <!-- written by the robot: true if the object is in view, e.g. "{cup_found}" -->
+        <xs:attribute name="found" type="blackboardValueType" use="required" />
+    </xs:complexType>
+
+    <xs:complexType name="pickUpType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <xs:attribute name="object" type="xs:string" use="required" />
+    </xs:complexType>
+
+    <xs:complexType name="placeType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <xs:attribute name="location" type="xs:string" use="required" />
+    </xs:complexType>
+
+    <!-- Condition types -->
+    <!-- CheckValue: true if `value` compared (`comp`) with `threshold` holds,
+         e.g. value="{battery}" comp="gt" threshold="20". -->
+    <xs:complexType name="checkValueType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <xs:attribute name="value" type="blackboardValueType" use="required" />
+        <xs:attribute name="comp" type="comparisonType" use="required" />
+        <xs:attribute name="threshold" type="xs:integer" use="required" />
+    </xs:complexType>
+
+    <!-- AssertTrue: true if the boolean `result` is true, e.g. result="{cup_found}". -->
+    <xs:complexType name="assertTrueType">
+        <xs:attribute name="name" type="taskNameType" use="required" />
+        <xs:attribute name="result" type="blackboardValueType" use="required" />
+    </xs:complexType>
+
+    <xs:simpleType name="comparisonType">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="lt" />
+            <xs:enumeration value="lte" />
+            <xs:enumeration value="gt" />
+            <xs:enumeration value="gte" />
+            <xs:enumeration value="eq" />
+            <xs:enumeration value="neq" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="blackboardValueType">
+        <xs:restriction base="xs:string">
+            <xs:pattern value="\{[A-Za-z0-9_]+\}" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="taskNameType">
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[A-Za-z0-9_]+" />
+        </xs:restriction>
+    </xs:simpleType>
+
+</xs:schema>

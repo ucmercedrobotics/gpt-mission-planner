@@ -95,3 +95,22 @@ def resolve_schema(label: str) -> str:
         if candidate.is_file():
             return str(candidate)
     return label
+
+
+def resolve_system_prompt(value: str | None, config_file: str | os.PathLike) -> str:
+    """`planner.generation.system_prompt`: a packaged prompt's name, or the path
+    of a `.j2` file (resolved like any config path). Defaults to "default".
+    Raises RuntimeError at startup rather than on the first request."""
+    value = (value or "default").strip()
+    if value.endswith(".j2"):
+        path = resolve_path(value, config_file)
+        if not path.is_file():
+            raise RuntimeError(f"planner.generation.system_prompt: {value} not found.")
+        return str(path)
+    if not (SYSTEM_PROMPTS_DIR / f"{value}.j2").is_file():
+        raise RuntimeError(
+            f"planner.generation.system_prompt: no packaged prompt '{value}'. Use "
+            "'default', or the path of a .j2 file such as "
+            "experiments/system_prompts/icra_2026.j2."
+        )
+    return value

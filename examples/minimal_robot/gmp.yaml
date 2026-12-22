@@ -1,0 +1,67 @@
+# The default config (localhost.yaml) with only the three `mission` keys below
+# changed. See docs/adding_a_robot.md.
+logging:
+  level: DEBUG
+
+auth:
+  token_env_file: ".env"
+
+planner:
+  retries:
+    max: 10
+  generation:
+    max_tokens: 10000
+    reasoning_effort: medium
+    # a packaged prompt, or the path of a .j2 file (see experiments/)
+    system_prompt: "default"
+  validation:
+    lint_xml: true
+    ltl_enabled: true
+  formal_verification:
+    spin_path: "spin"
+    human_review: false
+    example_runs: 5
+
+llm:
+  routing:
+    mode: online
+    online_model: "openai/gpt-6.2-sol"
+    offline_model: "hosted_vllm/openai/gpt-oss-120b"
+    ltl:
+      online_model: "anthropic/claude-opus-5-5"
+      offline_model: null
+    arbiter:
+      online_model: "anthropic/claude-opus-5-5"
+      offline_model: null
+  endpoints:
+    online_api_base: null
+    offline_api_base: "http://172.17.0.1:8000/v1"
+
+mission:
+  log_directory: "logs/missions"
+  # the three keys that point the planner at your robot
+  schema_paths:
+    - "schemas/minimal_robot.xsd"
+  context_files:
+    - "context/minimal_robot.txt"
+  farm: {}
+
+network:
+  tcp:
+    host: 172.17.0.1
+    port: 12346
+
+fleet:
+  enabled: true
+  discovery:
+    host: "0.0.0.0"
+    port: 8003
+    heartbeat_ttl_s: 15
+    stale_after_s: 8
+  auth_token: null
+  registry_file: "logs/robots.json"
+  static_robots: []
+  allocation:
+    require_idle: true
+    min_battery_pct: 0.2
+    max_robots_per_mission: 4

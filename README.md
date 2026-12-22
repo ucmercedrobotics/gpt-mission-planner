@@ -292,6 +292,8 @@ files from your clone. `make prod` uses the files that are built into the image.
 
 ## Configuration and documentation
 
+- [docs/adding_a_robot.md](docs/adding_a_robot.md) shows how to use the planner with your own
+  robot, starting from the example in [examples/minimal_robot/](examples/minimal_robot/).
 - [src/gpt_mission_planner/config/README.md](src/gpt_mission_planner/config/README.md) describes the configuration files and every option,
   including model routing (`online`, `offline` or `auto`) and local model servers.
 - [docs/robot_contract.md](docs/robot_contract.md) describes what a robot must implement:

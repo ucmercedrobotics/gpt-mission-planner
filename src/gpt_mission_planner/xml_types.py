@@ -15,3 +15,8 @@ class ControlTags(str, Enum):
     Sequence = "Sequence"
     ReactiveSequence = "ReactiveSequence"
     RetryUntilSuccessful = "RetryUntilSuccessful"
+    IfThenElse = "IfThenElse"
+
+
+class DecoratorTags(str, Enum):
+    AlwaysSuccess = "AlwaysSuccess"

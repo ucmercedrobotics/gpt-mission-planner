@@ -14,6 +14,16 @@ from gpt_mission_planner.utils.log_utils import TRACE, block
 litellm.drop_params = True
 
 
+def _provider(model: str) -> str | None:
+    """LiteLLM's provider for `model`: 'anthropic' for anthropic/claude-*, but
+    'openrouter' for openrouter/anthropic/claude-*, which takes the generic
+    reasoning_effort rather than Anthropic's own parameters."""
+    try:
+        return litellm.get_llm_provider(model)[1]
+    except Exception:
+        return None
+
+
 class LLMInterface:
     def __init__(
         self,
@@ -42,7 +52,7 @@ class LLMInterface:
         self.api_base: str | None = api_base
         # temperature is never sent: reasoning models reject or ignore it
         self.reasoning_params: dict = {"reasoning_effort": reasoning_effort}
-        if "anthropic" in self.model or "claude" in self.model:
+        if _provider(self.model) == "anthropic":
             # litellm maps reasoning_effort to thinking.type.enabled, which newer
             # Claude models reject; send adaptive thinking + output_config.effort
             self.reasoning_params = (

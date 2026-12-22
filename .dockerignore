@@ -6,3 +6,4 @@ src/gpt_mission_planner/gpt_outputs/
 build/
 dist/
 *.egg-info/
+gmp.yaml

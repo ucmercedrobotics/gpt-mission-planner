@@ -52,7 +52,6 @@ body:
       options:
         - Web UI (make prod)
         - CLI
-        - Devcontainer
         - Other
     validations:
       required: true

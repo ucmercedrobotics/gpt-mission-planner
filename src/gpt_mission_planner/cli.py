@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 import uuid
 from pathlib import Path
@@ -6,6 +7,7 @@ from typing import Any
 
 import yaml
 import click
+from dotenv import load_dotenv
 
 from gpt_mission_planner import __version__
 from gpt_mission_planner.paths import CONFIG_ENV_VAR, resolve_path
@@ -16,6 +18,7 @@ from gpt_mission_planner.mission_planner import (
     ModelRoutingConfig,
 )
 from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.llm_setup import require_model_credentials
 from gpt_mission_planner.network_interface import NetworkInterface
 from gpt_mission_planner.fleet.config import (
     build_registry,
@@ -34,8 +37,8 @@ from gpt_mission_planner.utils.os_utils import require_verification_tools
 
 
 CONFIG_HELP = (
-    f"YAML config file. Defaults to ${CONFIG_ENV_VAR}, else the packaged default "
-    "config."
+    f"YAML config file. Defaults to ${CONFIG_ENV_VAR}, else ./gmp.yaml, else the "
+    "packaged default config."
 )
 
 
@@ -77,11 +80,17 @@ def run(config: str | None):
     human_review: bool = bool(verification_cfg.get("human_review", False))
     example_runs: int = int(verification_cfg.get("example_runs", 5))
 
-    if ltl:
-        try:
+    # check the keys up front rather than on the first request
+    load_dotenv(config_yaml["auth"]["token_env_file"])
+    model_routing = ModelRoutingConfig.from_config(
+        routing_cfg, endpoints_cfg, logging.getLogger(__name__)
+    )
+    try:
+        if ltl:
             require_verification_tools(spin_path)
-        except RuntimeError as exc:
-            raise click.ClickException(str(exc))
+        require_model_credentials(model_routing, ltl, human_review)
+    except RuntimeError as exc:
+        raise click.ClickException(f"{exc}\n(config: {config_path})")
 
     try:
         # configure logger
@@ -146,9 +155,7 @@ def run(config: str | None):
             human_review=human_review,
             example_runs=example_runs,
             log_directory=mission_cfg["log_directory"],
-            model_routing=ModelRoutingConfig.from_config(
-                routing_cfg, endpoints_cfg, logger
-            ),
+            model_routing=model_routing,
         )
 
         mp: MissionPlanner = MissionPlanner(
@@ -273,14 +280,18 @@ def _run_fleet_mission(mp, robots, registry, dispatcher, mp_input, logger) -> No
 @click.option("--port", default=8002, show_default=True, help="Web app port.")
 def serve(config: str | None, host: str, port: int):
     """Start the web app (and, if enabled, the fleet discovery service)."""
-    import os
-
     import uvicorn
 
     if config:
         # server.py reads its config at import time
         os.environ[CONFIG_ENV_VAR] = str(config_path_for(config))
-    uvicorn.run("gpt_mission_planner.server:app", host=host, port=port)
+    try:
+        # import here, not in uvicorn, so a missing key or tool is a one-line error
+        from gpt_mission_planner.server import CONFIG_PATH, app
+    except RuntimeError as exc:
+        raise click.ClickException(f"{exc}\n(config: {config_path_for(config)})")
+    click.echo(f"Using config {CONFIG_PATH}")
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

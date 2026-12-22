@@ -24,6 +24,7 @@ from gpt_mission_planner.mission_planner import (
     MissionPlannerConfig,
     ModelRoutingConfig,
 )
+from gpt_mission_planner.llm_setup import require_model_credentials
 from gpt_mission_planner.network_interface import NetworkInterface
 from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
 from gpt_mission_planner.fleet.config import (
@@ -43,9 +44,8 @@ from gpt_mission_planner.utils.mission_spec import (
     write_mission_spec,
 )
 from gpt_mission_planner.utils.os_utils import require_verification_tools
+from gpt_mission_planner.paths import CONFIG_DIR as PACKAGED_CONFIG_DIR
 from gpt_mission_planner.paths import CONTEXT_DIR, WEB_DIR, config_path, resolve_path
-
-load_dotenv()
 
 host = os.getenv("HOST", "127.0.0.1")
 port = int(os.getenv("PORT", 8002))
@@ -59,10 +59,20 @@ PROMPTS_DIR = CONTEXT_DIR / "prompts"
 CONFIG_PATH = config_path()
 CONFIG_DIR = CONFIG_PATH.parent
 logger.info("Using config %s", CONFIG_PATH)
-FARM_POLYGONS_DIR = CONFIG_DIR / "farm_polygons"
+# a farm_polygons/ folder next to the active config, plus the packaged one
+FARM_POLYGON_DIRS = [
+    d
+    for d in dict.fromkeys(
+        (CONFIG_DIR / "farm_polygons", PACKAGED_CONFIG_DIR / "farm_polygons")
+    )
+    if d.is_dir()
+]
 
 with open(CONFIG_PATH, "r") as f:
     config_yaml = yaml.safe_load(f)
+
+# the config's .env, relative to the working directory (as the CLI loads it)
+load_dotenv(config_yaml["auth"]["token_env_file"])
 
 mission_cfg: dict[str, Any] = config_yaml["mission"]
 planner_cfg: dict[str, Any] = config_yaml["planner"]
@@ -77,6 +87,12 @@ network_cfg: dict[str, Any] = config_yaml["network"]["tcp"]
 # Refuse to start rather than hand out unverified plans.
 if validation_cfg.get("ltl_enabled", False):
     require_verification_tools(str(verification_cfg.get("spin_path", "")))
+# ...and rather than fail on the first request for want of an API key. The web
+# app always uses the LLM arbiter, never human review.
+require_model_credentials(
+    ModelRoutingConfig.from_config(routing_cfg, endpoints_cfg, logger),
+    bool(validation_cfg.get("ltl_enabled", False)),
+)
 
 # Robots register against a dedicated port so the address they are configured
 # with does not depend on whether the operator launched the web app or the CLI.
@@ -98,7 +114,9 @@ def _load_farm_polygon(
 ):
     polygon_path = _resolve_config_path(config_path, polygon_file)
 
-    if enforce_farm_dir and FARM_POLYGONS_DIR not in polygon_path.parents:
+    if enforce_farm_dir and not any(
+        d in polygon_path.parents for d in FARM_POLYGON_DIRS
+    ):
         logger.warning(
             "Requested farm polygon outside farm_polygons directory: %s",
             polygon_path,
@@ -442,16 +460,12 @@ async def get_context_files():
 async def get_farm_polygons():
     try:
         selected_polygon = mission_cfg.get("farm", {}).get("polygon_file")
-        if not FARM_POLYGONS_DIR.exists():
-            return {
-                "files": [],
-                "selected": selected_polygon,
-            }
-
+        # listed as "farm_polygons/<file>", which resolve_path finds in either folder
         files = sorted(
             {
-                str(path.relative_to(CONFIG_DIR)).replace("\\", "/")
-                for path in FARM_POLYGONS_DIR.rglob("*")
+                str(path.relative_to(directory.parent)).replace("\\", "/")
+                for directory in FARM_POLYGON_DIRS
+                for path in directory.rglob("*")
                 if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}
             }
         )

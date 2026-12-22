@@ -31,3 +31,5 @@ paper/paper.pdf
 build/
 dist/
 *.egg-info/
+# your own planner config (keys stay in .env)
+gmp.yaml

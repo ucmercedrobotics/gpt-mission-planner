@@ -7,8 +7,8 @@ gmp run --config <file>.yaml      # CLI
 gmp serve --config <file>.yaml    # web app
 ```
 
-Without `--config`, the `GMP_CONFIG` environment variable is used, and without that,
-`localhost.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
+Without `--config`, the planner uses the `GMP_CONFIG` environment variable, then `gmp.yaml` in the
+working directory, then `localhost.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
 
 Relative paths in a config are resolved against the working directory first, then against the
 config file's folder, then against the installed package (so `resources/...` names a context file

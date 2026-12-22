@@ -21,14 +21,23 @@ CONTEXT_DIR: Path = PACKAGE_DIR / "resources" / "context"
 DEFAULT_CONFIG: Path = CONFIG_DIR / "localhost.yaml"
 # Environment variable that selects the config for `gmp run` and `gmp serve`.
 CONFIG_ENV_VAR: str = "GMP_CONFIG"
+# A user's own config, picked up from the working directory.
+LOCAL_CONFIG_NAME: str = "gmp.yaml"
 
 
 def config_path(explicit: str | os.PathLike | None = None) -> Path:
-    """The config to load: `explicit`, else $GMP_CONFIG, else the packaged default."""
+    """The config to load.
+
+    In order: `explicit` (--config), $GMP_CONFIG, ./gmp.yaml, the packaged
+    default.
+    """
     chosen = explicit or os.getenv(CONFIG_ENV_VAR)
-    if not chosen:
-        return DEFAULT_CONFIG
-    return resolve_path(chosen)
+    if chosen:
+        return resolve_path(chosen)
+    local = Path.cwd() / LOCAL_CONFIG_NAME
+    if local.is_file():
+        return local.resolve()
+    return DEFAULT_CONFIG
 
 
 def resolve_path(
@@ -37,8 +46,10 @@ def resolve_path(
     """Resolve a path named in a config file.
 
     Tried in order: as given (absolute, or relative to the working directory),
-    relative to the config file's folder, relative to the package. When none
-    exists, the working-directory reading is returned so errors name it.
+    relative to the config file's folder, relative to the package, relative to
+    the packaged config folder (so a gmp.yaml anywhere can still name a
+    shipped `farm_polygons/...` file). When none exists, the working-directory
+    reading is returned so errors name it.
     """
     path = Path(candidate).expanduser()
     if path.is_absolute():
@@ -53,9 +64,10 @@ def resolve_path(
         if config_relative.exists():
             return config_relative
 
-    package_relative = (PACKAGE_DIR / path).resolve()
-    if package_relative.exists():
-        return package_relative
+    for base in (PACKAGE_DIR, CONFIG_DIR):
+        packaged = (base / path).resolve()
+        if packaged.exists():
+            return packaged
 
     return cwd_resolved
 

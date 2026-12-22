@@ -2,13 +2,15 @@
 
 IMAGE := ghcr.io/ucmercedrobotics/gpt-mission-planner
 WORKSPACE := gpt-mission-planner
-# empty: $GMP_CONFIG, else the packaged default config
+# empty: $GMP_CONFIG, else ./gmp.yaml, else the packaged default config
 CONFIG ?=
 WEB_PORT ?= 8002
 FLEET_PORT ?= 8003
 MISSION_PORT ?= 12346
 TARGET ?= prod
 CACHE_DIR ?= ./logs/.cache
+# your own config (./gmp.yaml), mounted into the container when present
+CONFIG_MOUNT := $(if $(wildcard gmp.yaml),-v ./gmp.yaml:/${WORKSPACE}/gmp.yaml:Z)
 
 # set PLATFORM to linux/arm64 on silicon mac, otherwise linux/amd64
 ARCH := $(shell uname -m)
@@ -43,6 +45,7 @@ bash:
 		-v ./logs:/${WORKSPACE}/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \
 		-v ./test:/${WORKSPACE}/test:Z \
+		${CONFIG_MOUNT} \
 		--env-file .env \
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \
@@ -71,10 +74,19 @@ prod:
 		--platform=$(PLATFORM) \
 		-v ./logs:/gpt-mission-planner/logs:Z \
 		-v ${CACHE_DIR}:/root/.cache:Z \
+		${CONFIG_MOUNT} \
 		--env-file .env \
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \
 		${IMAGE}:latest
+	@# wait for the planner, or show why it refused to start (e.g. a missing key)
+	@for i in $$(seq 1 60); do \
+		if docker logs gpt-mission-planner 2>&1 | grep -q "Uvicorn running"; then \
+			echo "Planner running at http://localhost:${WEB_PORT}"; exit 0; fi; \
+		if [ "$$(docker inspect -f '{{.State.Running}}' gpt-mission-planner)" != "true" ]; then \
+			docker logs --tail 3 gpt-mission-planner; exit 1; fi; \
+		sleep 1; \
+	done
 
 paper:
 	docker run --rm \

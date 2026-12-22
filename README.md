@@ -26,12 +26,14 @@ https://github.com/user-attachments/assets/cd18a3b1-1cd3-48e9-ae74-825cca88b508
 Planner host:
 
 - Docker, on Linux (amd64 or arm64) or macOS. Everything else runs in the container.
+  Without Docker, Python 3.10 or later (see [Installation](#installation)).
 - One of:
-  - an API key for an LLM provider that [LiteLLM](https://docs.litellm.ai/docs/providers)
-    supports (the default configuration uses OpenAI), or
+  - an API key for any LLM provider that [LiteLLM](https://docs.litellm.ai/docs/providers)
+    supports, for example OpenAI, Anthropic or Google, or
   - a local OpenAI-compatible model server, for example [vLLM](https://docs.vllm.ai/).
-- Optional, for formal verification: an Anthropic API key,
-  because the default configuration uses Anthropic models for LTL generation and for the arbiter.
+
+  The planner does not require a specific provider. The default configuration uses OpenAI and
+  Anthropic; to use other models, see [Models and API keys](#models-and-api-keys).
 - Optional: Python 3.10 or later on the host, to run the mock robot in
   [scripts/mock_robot.py](scripts/mock_robot.py) (standard library only).
 
@@ -53,50 +55,20 @@ git clone --recurse-submodules https://github.com/ucmercedrobotics/gpt-mission-p
 cd gpt-mission-planner
 ```
 
-Create a `.env` file in the repository root with your API keys:
+If you cloned before v1.1, run `git submodule sync && git submodule update --init` once, because
+the schemas submodule moved to `src/gpt_mission_planner/schemas/`.
 
-```bash
-OPENAI_API_KEY=<my_token_here>
-ANTHROPIC_API_KEY=<my_token_here>
-```
-
-The default configuration ([src/gpt_mission_planner/config/localhost.yaml](src/gpt_mission_planner/config/localhost.yaml)) uses OpenAI for
-the mission XML and Anthropic for LTL generation and the arbiter, and it turns formal verification
-on. If you turn verification off (`planner.validation.ltl_enabled: false`), you only need the
-OpenAI key. You can also set the speech-to-text model in `.env`, for example:
-
-```bash
-WHISPER_MODEL=small
-WHISPER_DEVICE=cpu
-WHISPER_COMPUTE_TYPE=int8
-```
-
-Then install the planner as a Python package, or use the Docker image.
-
-**Python package.** The planner is a standard Python package (`pyproject.toml`), for Python 3.10
-or newer:
-
-```bash
-python -m pip install .            # or: pip install -e ".[dev]" for development
-gmp --help                         # gmp run (terminal), gmp serve (web app)
-```
-
-Add `.[speech]` for voice requests in the web app. Formal verification also needs the
-[SPIN](https://spinroot.com) model checker on `PATH` and the [Spot](https://spot.lre.epita.fr)
-Python bindings (for example `conda install -c conda-forge spot`). These are not on PyPI. Without
-them, set `planner.validation.ltl_enabled: false`. The planner refuses to start if verification is
-on and the tools are missing. The Docker image has both.
-
-To get the Docker image, use one of these two ways.
+The recommended way to run the planner is the Docker image, which includes the formal
+verification tools. Get it in one of these two ways.
 
 **Published image (recommended).** The image is published as
 `ghcr.io/ucmercedrobotics/gpt-mission-planner` for amd64 and arm64, and it is built with formal
-verification. This README describes release `v1.0.1`. The `make` targets use the `latest` tag, so
+verification. This README describes release `v1.1.0`. The `make` targets use the `latest` tag, so
 pull the release and tag it:
 
 ```bash
-docker pull ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.0.1
-docker tag ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.0.1 ghcr.io/ucmercedrobotics/gpt-mission-planner:latest
+docker pull ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.1.0
+docker tag ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.1.0 ghcr.io/ucmercedrobotics/gpt-mission-planner:latest
 ```
 
 **Local build.**
@@ -105,10 +77,77 @@ docker tag ghcr.io/ucmercedrobotics/gpt-mission-planner:v1.0.1 ghcr.io/ucmercedr
 make build-image   # with SPIN and Spot (Spot is compiled from source, which is slow)
 ```
 
-To run without verification, copy [localhost.yaml](src/gpt_mission_planner/config/localhost.yaml), set
-`planner.validation.ltl_enabled: false`, and pass it with `--config` or the `GMP_CONFIG`
-environment variable (`gmp serve --config my.yaml`). With `make bash`, `src/` is mounted from your
-clone and installed in editable mode, so your edits apply without a rebuild.
+**Without Docker.** The planner is also a standard Python package (`pyproject.toml`), for Python 3.10
+or newer:
+
+```bash
+python -m pip install .            # or: pip install -e ".[dev]" for development
+```
+
+This installs the `gmp` command, which replaces the `make` targets:
+
+| Docker | Python package | What it does |
+| --- | --- | --- |
+| `make prod` | `gmp serve` | Start the web interface |
+| `make run` | `gmp run` | Start the command-line interface |
+
+Add `.[speech]` for voice requests in the web app. Formal verification also needs the
+[SPIN](https://spinroot.com) model checker on `PATH` and the [Spot](https://spot.lre.epita.fr)
+Python bindings (for example `conda install -c conda-forge spot`). These are not on PyPI. Without
+them, set `planner.validation.ltl_enabled: false`. The planner refuses to start if verification is
+on and the tools are missing. The Docker image has both.
+
+### Models and API keys
+
+The planner does not depend on a specific provider. It calls models through
+[LiteLLM](https://docs.litellm.ai/docs/providers), so each model in the configuration can come from
+any provider that LiteLLM supports, or from a local server. The configuration chooses the models,
+and a `.env` file in the repository root holds the keys for those models only.
+
+The default configuration ([localhost.yaml](src/gpt_mission_planner/config/localhost.yaml)) is one
+example. It uses OpenAI for the mission and Anthropic for LTL generation and the arbiter, so its
+`.env` is:
+
+```bash
+OPENAI_API_KEY=<my_token_here>
+ANTHROPIC_API_KEY=<my_token_here>
+```
+
+With verification off (`planner.validation.ltl_enabled: false`), only the OpenAI key is needed. If
+a key is missing, the planner names it when it starts.
+
+To change the configuration, copy it to `gmp.yaml` in the repository root and edit the copy:
+
+```bash
+cp src/gpt_mission_planner/config/localhost.yaml gmp.yaml
+```
+
+The planner uses `gmp.yaml` instead of the default when it exists, and `make prod` picks up changes
+without a rebuild. Git ignores `gmp.yaml` and `.env`. For example:
+
+- **One provider for everything:** set `llm.routing.online_model`, and set `ltl.online_model` and
+  `arbiter.online_model` to `null` so that they use the same model. Then only that provider's key
+  is needed.
+- **Local models:** set `llm.routing.mode` to `offline` to always use `offline_model` (by default
+  `gpt-oss-120b` on a vLLM server at `llm.endpoints.offline_api_base`), or to `auto` to use it
+  only when the internet is unreachable. Local models need no key; `.env` can be empty.
+- **Other providers:** any provider that [LiteLLM](https://docs.litellm.ai/docs/providers)
+  supports works, with the model name in LiteLLM's format and the provider's key in `.env`. For
+  example, with [OpenRouter](https://openrouter.ai/), use `openrouter/<model>` and
+  `OPENROUTER_API_KEY`.
+
+The [configuration reference](src/gpt_mission_planner/config/README.md) describes every option.
+
+You can also set the speech-to-text model in `.env`, for example:
+
+```bash
+WHISPER_MODEL=small
+WHISPER_DEVICE=cpu
+WHISPER_COMPUTE_TYPE=int8
+```
+
+With `make bash`, `src/` is mounted from your clone and installed in editable mode, so your edits
+apply without a rebuild.
 
 ## Quick start
 
@@ -248,7 +287,8 @@ The planner asks for a request (`Enter the specifications for your mission plan:
 the mission and sends it to the registered robots or to the `network.tcp` address.
 
 In the same shell, `make webapp` starts the web interface on port 8002 with the configuration
-files from your clone. `make prod` uses the files that are built into the image.
+files from your clone. `make prod` uses the files that are built into the image. Both use your
+`gmp.yaml`.
 
 ## Configuration and documentation
 

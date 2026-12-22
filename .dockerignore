@@ -1,2 +1,8 @@
 .env
 paper/
+logs/
+**/__pycache__/
+src/gpt_mission_planner/gpt_outputs/
+build/
+dist/
+*.egg-info/

@@ -6,9 +6,10 @@ from dotenv import load_dotenv
 import litellm
 from litellm import completion
 
-from context import load_template
-from utils.os_utils import read_file
-from utils.log_utils import TRACE, block
+from gpt_mission_planner.context import load_template
+from gpt_mission_planner.paths import resolve_schema
+from gpt_mission_planner.utils.os_utils import read_file
+from gpt_mission_planner.utils.log_utils import TRACE, block
 
 litellm.drop_params = True
 
@@ -61,7 +62,9 @@ class LLMInterface:
         template_vars: dict | None = None,
     ):
         context_files_content = [read_file(f, context_vars) for f in context_files]
-        schemas = [{"path": f, "content": read_file(f)} for f in schema_paths]
+        schemas = [
+            {"path": f, "content": read_file(resolve_schema(f))} for f in schema_paths
+        ]
 
         self.context = [
             {

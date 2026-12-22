@@ -3,7 +3,8 @@ from typing import Optional, Tuple
 
 from lxml import etree
 
-from xml_types import AttributeTags
+from gpt_mission_planner.paths import resolve_schema
+from gpt_mission_planner.xml_types import AttributeTags
 
 # Compiling an XSD is not cheap, and multi-robot planning validates every
 # candidate schema on every retry. Keyed by (path, mtime) so edits to the
@@ -18,6 +19,7 @@ def parse_schema_location(xml_mp: str) -> str:
 
 
 def _load_schema(schema_path: str) -> etree.XMLSchema:
+    schema_path = resolve_schema(schema_path)
     key = (schema_path, os.path.getmtime(schema_path))
     schema = _SCHEMA_CACHE.get(key)
     if schema is None:
@@ -117,7 +119,7 @@ def schema_actions(schema_paths: list[str]) -> list[str]:
     """
     actions: list[str] = []
     for path in schema_paths:
-        with open(path, "rb") as schema_file:
+        with open(resolve_schema(path), "rb") as schema_file:
             root = etree.XML(schema_file.read())
         group = root.find(f"{XS_NS}group[@name='ActionGroup']")
         if group is None:

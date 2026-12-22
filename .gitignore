@@ -15,8 +15,8 @@ spot.aut
 **__pycache__**
 # output file from sandbox runs of GPT
 output.txt
-# all GPT outputs
-app/gpt_outputs/
+# all GPT outputs (pre-1.1 location)
+src/gpt_mission_planner/gpt_outputs/
 ## temp server files
 **.temp**
 # visualizing aut files
@@ -27,3 +27,7 @@ test.bin
 # JOSS paper
 paper/jats/
 paper/paper.pdf
+# Python packaging
+build/
+dist/
+*.egg-info/

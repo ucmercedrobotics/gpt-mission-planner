@@ -10,10 +10,10 @@ import copy
 import logging
 from typing import Any, Optional
 
-from network_interface import NetworkInterface
+from gpt_mission_planner.network_interface import NetworkInterface
 
-from fleet.models import DispatchOutcome, DispatchResult, RobotPlan
-from fleet.registry import RobotRecord
+from gpt_mission_planner.fleet.models import DispatchOutcome, DispatchResult, RobotPlan
+from gpt_mission_planner.fleet.registry import RobotRecord
 
 
 def scoped_tree_points(

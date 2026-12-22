@@ -8,24 +8,22 @@ without it.
 import logging
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "app"))
 
-from promela_compiler import PromelaCompiler  # noqa: E402
-from utils.xml_utils import schema_actions  # noqa: E402
-from utils.spot_utils import (  # noqa: E402
+from gpt_mission_planner.fleet.schema_index import SCHEMAS_DIR  # noqa: E402
+from gpt_mission_planner.promela_compiler import PromelaCompiler  # noqa: E402
+from gpt_mission_planner.utils.xml_utils import schema_actions  # noqa: E402
+from gpt_mission_planner.utils.spot_utils import (  # noqa: E402
     add_init_state,
     duplicate_task_names,
     init_state_macro,
     match_macros,
 )
 
-SCHEMA = str(REPO_ROOT / "schemas/amiga_btcpp.xsd")
+SCHEMA = str(SCHEMAS_DIR / "amiga_btcpp.xsd")
 
 
 def bt(*tasks: str) -> str:

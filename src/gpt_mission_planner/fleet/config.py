@@ -8,8 +8,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from fleet import schema_index
-from fleet.registry import RobotRegistry
+from gpt_mission_planner.fleet import schema_index
+from gpt_mission_planner.fleet.registry import RobotRegistry
 
 
 @dataclass

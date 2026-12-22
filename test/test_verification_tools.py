@@ -5,16 +5,14 @@ config. The planner has to refuse to start rather than hand out unverified
 plans.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from app.utils import os_utils
-from app.utils.os_utils import missing_verification_tools, require_verification_tools
+from gpt_mission_planner.utils import os_utils
+from gpt_mission_planner.utils.os_utils import (
+    missing_verification_tools,
+    require_verification_tools,
+)
 
 
 def test_nothing_missing_when_both_installed(monkeypatch):

@@ -3,7 +3,7 @@ import sys
 
 from lxml import etree
 
-from xml_types import ControlTags, ConditionalTags
+from gpt_mission_planner.xml_types import ControlTags, ConditionalTags
 
 # Promela types of the model; the action pool comes from the robot's schema(s)
 PROMELA_TYPES: str = """mtype = {{ {actions} }}; // actions of the robot's schema
@@ -147,7 +147,7 @@ def main():
     logger: logging.Logger = logging.getLogger(__name__)
     logging.basicConfig(level=logging.DEBUG)
 
-    from utils.xml_utils import schema_actions
+    from gpt_mission_planner.utils.xml_utils import schema_actions
 
     # usage: promela_compiler.py <mission.xml> <schema.xsd>
     pc: PromelaCompiler = PromelaCompiler(schema_actions([sys.argv[2]]), logger)

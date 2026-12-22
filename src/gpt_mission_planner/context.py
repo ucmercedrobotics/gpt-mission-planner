@@ -1,16 +1,14 @@
-from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
+
+from gpt_mission_planner.paths import SYSTEM_PROMPTS_DIR
 
 
 def load_template(template_name: str, variables: dict = None) -> str:
     if variables is None:
         variables = {}
 
-    current_dir = Path(__file__).parent
-    prompts_dir = current_dir / "system_prompts"
-
     env = Environment(
-        loader=FileSystemLoader(prompts_dir),
+        loader=FileSystemLoader(SYSTEM_PROMPTS_DIR),
         trim_blocks=True,
         # lstrip_blocks=True,
     )

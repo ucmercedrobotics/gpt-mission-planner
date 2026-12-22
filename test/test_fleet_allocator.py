@@ -2,21 +2,18 @@
 
 import json
 import logging
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from fleet.allocator import (
+from gpt_mission_planner.fleet.allocator import (
     FleetAllocator,
     _extract_json,
     orchard_summary,
     suggest_partition,
 )
-from fleet.models import AllocationPlan
-from fleet.registry import RobotRecord
+from gpt_mission_planner.fleet.models import AllocationPlan
+from gpt_mission_planner.fleet.registry import RobotRecord
 
 
 def make_tree_points(rows=4, cols=6, axis="row"):
@@ -316,7 +313,7 @@ def test_allocator_session_asks_for_json_not_xml(logger, tmp_path):
     prompt demands a single XML code block, and real models answered every
     allocation turn in XML.
     """
-    from gpt_interface import LLMInterface
+    from gpt_mission_planner.gpt_interface import LLMInterface
 
     site = tmp_path / "site.txt"
     site.write_text("ORCHARD-CONTEXT-MARKER")
@@ -355,7 +352,7 @@ class RecordingSession(FakeGPT):
 
 
 def test_run_fleet_allocates_on_its_own_session(logger, tmp_path):
-    from mission_planner import MissionPlanner
+    from gpt_mission_planner.mission_planner import MissionPlanner
 
     allocation = json.dumps(
         {

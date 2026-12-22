@@ -1,14 +1,12 @@
 """The action pool that SPIN models comes from each schema's ActionGroup."""
 
-import sys
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "app"))
 
-from utils.xml_utils import schema_actions  # noqa: E402
+from gpt_mission_planner.fleet.schema_index import SCHEMAS_DIR  # noqa: E402
+from gpt_mission_planner.utils.xml_utils import schema_actions  # noqa: E402
 
 
 def xsd(tmp_path: Path, name: str, body: str) -> str:
@@ -48,7 +46,7 @@ def test_schema_without_action_group_is_refused(tmp_path):
 
 
 def test_real_schema_has_its_actions():
-    actions = schema_actions([str(REPO_ROOT / "schemas/amiga_btcpp.xsd")])
+    actions = schema_actions([str(SCHEMAS_DIR / "amiga_btcpp.xsd")])
     assert {"MoveToTreeID", "SampleLeaf", "MeasureCO2", "SowRow"} <= set(actions)
     assert "DetectObject" not in actions  # commented out in the schema
 
@@ -58,7 +56,7 @@ def test_planner_follows_the_robot_schema():
     import logging
     from unittest.mock import MagicMock
 
-    from mission_planner import MissionPlanner
+    from gpt_mission_planner.mission_planner import MissionPlanner
 
     mp = object.__new__(MissionPlanner)
     mp.logger = logging.getLogger("test")
@@ -67,7 +65,7 @@ def test_planner_follows_the_robot_schema():
     mp.ltl = True
     mp.gpt, mp.pml_gpt = MagicMock(), MagicMock()
 
-    amiga = str(REPO_ROOT / "schemas/amiga_btcpp.xsd")
+    amiga = str(SCHEMAS_DIR / "amiga_btcpp.xsd")
     mp.set_schema_paths([amiga])
 
     assert "MeasureCO2" in mp.promela.actions

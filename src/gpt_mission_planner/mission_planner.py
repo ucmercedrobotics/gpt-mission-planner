@@ -5,23 +5,23 @@ import socket
 from dataclasses import dataclass
 from typing import Tuple, Any, Optional
 
-from gpt_interface import LLMInterface
-from utils.os_utils import (
+from gpt_mission_planner.gpt_interface import LLMInterface
+from gpt_mission_planner.utils.os_utils import (
     execute_shell_cmd,
     read_file,
     require_verification_tools,
     write_out_file,
     write_out_binary_file,
 )
-from utils.xml_utils import (
+from gpt_mission_planner.utils.xml_utils import (
     parse_code,
     validate_any,
     schema_actions,
 )
-from utils.spot_utils import duplicate_task_names
-from utils.log_utils import block
-from orchards.tree_placement_generator import TreePlacementGenerator
-from fleet.schema_index import schema_path
+from gpt_mission_planner.utils.spot_utils import duplicate_task_names
+from gpt_mission_planner.utils.log_utils import block
+from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.fleet.schema_index import schema_path
 
 INTERNET_CHECK_HOST: str = "1.1.1.1"
 INTERNET_CHECK_PORT: int = 53
@@ -210,7 +210,7 @@ class MissionPlanner:
         self.ltl: bool = self.config.ltl
         if self.ltl:
             require_verification_tools(self.config.spin_path)
-            from promela_compiler import PromelaCompiler
+            from gpt_mission_planner.promela_compiler import PromelaCompiler
 
             self.aut: Any = None
             self.human_review: bool = self.config.human_review
@@ -300,7 +300,7 @@ class MissionPlanner:
         self.gpt.init_context(self.schema_paths, self.context_files, self.context_vars)
         if self.ltl:
             # SPIN's action pool and the LTL agent follow the schemas too
-            from promela_compiler import PromelaCompiler
+            from gpt_mission_planner.promela_compiler import PromelaCompiler
 
             self.promela = PromelaCompiler(
                 schema_actions(self.schema_paths), self.logger
@@ -383,7 +383,7 @@ class MissionPlanner:
 
             # if we're formally verifying
             if self.ltl:
-                from utils.spot_utils import match_macros
+                from gpt_mission_planner.utils.spot_utils import match_macros
 
                 self.logger.info("Compiling XML mission to Promela")
                 # from the mission output, create an XML tree
@@ -476,8 +476,8 @@ class MissionPlanner:
         A validation failure retries only that robot's turn -- one robot's bad
         plan does not throw away the fleet's work.
         """
-        from fleet.allocator import FleetAllocator
-        from fleet.models import FleetMissionResult, RobotPlan
+        from gpt_mission_planner.fleet.allocator import FleetAllocator
+        from gpt_mission_planner.fleet.models import FleetMissionResult, RobotPlan
 
         if self.ltl:
             # SPIN/Promela verification is built around a single mission plan.
@@ -625,7 +625,7 @@ class MissionPlanner:
 
     def _convert_to_spot(self, ltl: str) -> Any:
         import spot
-        from utils.spot_utils import regex_spin_to_spot
+        from gpt_mission_planner.utils.spot_utils import regex_spin_to_spot
 
         return spot.translate(regex_spin_to_spot(ltl))
 
@@ -665,7 +665,10 @@ class MissionPlanner:
         self, promela_string: str, macros: str, ltl_out: str
     ) -> Tuple[bool, str]:
         """Write the model with the LTL to a .pml and check that SPIN runs on it."""
-        from utils.spot_utils import init_state_macro, add_init_state
+        from gpt_mission_planner.utils.spot_utils import (
+            init_state_macro,
+            add_init_state,
+        )
 
         self.logger.info("Running SPIN verification")
         macros = init_state_macro(macros)
@@ -682,7 +685,7 @@ class MissionPlanner:
         return True, e
 
     def _spot_verification(self, mission_query: str, macros: str) -> Tuple[bool, str]:
-        from utils.spot_utils import generate_accepting_run_string
+        from gpt_mission_planner.utils.spot_utils import generate_accepting_run_string
 
         ret: bool = False
         e: str | None = ""

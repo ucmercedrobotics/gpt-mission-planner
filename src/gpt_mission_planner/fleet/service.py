@@ -11,15 +11,15 @@ from typing import Any, Optional
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
 
-from fleet import schema_index
-from fleet.models import (
+from gpt_mission_planner.fleet import schema_index
+from gpt_mission_planner.fleet.models import (
     HeartbeatRequest,
     HeartbeatResponse,
     RegisterRequest,
     RegisterResponse,
     RobotView,
 )
-from fleet.registry import RobotRecord, RobotRegistry
+from gpt_mission_planner.fleet.registry import RobotRecord, RobotRegistry
 
 
 def robot_views(registry: RobotRegistry) -> list[dict[str, Any]]:

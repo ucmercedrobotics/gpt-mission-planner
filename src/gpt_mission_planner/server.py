@@ -19,22 +19,31 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
-from mission_planner import MissionPlanner, MissionPlannerConfig, ModelRoutingConfig
-from network_interface import NetworkInterface
-from orchards.tree_placement_generator import TreePlacementGenerator
-from fleet.config import build_registry, eligible_robots, load_fleet_config
-from fleet.dispatcher import FleetDispatcher
-from fleet.schema_index import schema_path
-from fleet.service import robot_views, start_fleet_service
-from utils.log_utils import setup_logging
-from utils.mission_spec import (
+from gpt_mission_planner.mission_planner import (
+    MissionPlanner,
+    MissionPlannerConfig,
+    ModelRoutingConfig,
+)
+from gpt_mission_planner.network_interface import NetworkInterface
+from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.fleet.config import (
+    build_registry,
+    eligible_robots,
+    load_fleet_config,
+)
+from gpt_mission_planner.fleet.dispatcher import FleetDispatcher
+from gpt_mission_planner.fleet.schema_index import list_schema_stems, schema_path
+from gpt_mission_planner.fleet.service import robot_views, start_fleet_service
+from gpt_mission_planner.utils.log_utils import setup_logging
+from gpt_mission_planner.utils.mission_spec import (
     frame2_payload,
     mission_spec_payload,
     planner_mission_payload,
     read_mission_spec,
     write_mission_spec,
 )
-from utils.os_utils import require_verification_tools
+from gpt_mission_planner.utils.os_utils import require_verification_tools
+from gpt_mission_planner.paths import CONTEXT_DIR, WEB_DIR, config_path, resolve_path
 
 load_dotenv()
 
@@ -44,15 +53,12 @@ port = int(os.getenv("PORT", 8002))
 setup_logging("INFO")
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent
-WEB_DIR = BASE_DIR / "web"
-SCHEMAS_DIR = BASE_DIR.parent / "schemas"
-CONTEXT_DIR = BASE_DIR / "resources" / "context"
 PROMPTS_DIR = CONTEXT_DIR / "prompts"
 
-CONFIG_FILE = "./app/config/localhost.yaml"
-CONFIG_PATH = Path(CONFIG_FILE).resolve()
+# $GMP_CONFIG (set by `gmp serve --config`), else the packaged default
+CONFIG_PATH = config_path()
 CONFIG_DIR = CONFIG_PATH.parent
+logger.info("Using config %s", CONFIG_PATH)
 FARM_POLYGONS_DIR = CONFIG_DIR / "farm_polygons"
 
 with open(CONFIG_PATH, "r") as f:
@@ -84,15 +90,7 @@ if fleet_registry is not None:
 
 
 def _resolve_config_path(config_path: str, candidate: str) -> Path:
-    candidate_path = Path(candidate)
-    if candidate_path.is_absolute():
-        return candidate_path
-
-    cwd_resolved = candidate_path.resolve()
-    if cwd_resolved.exists():
-        return cwd_resolved
-
-    return (Path(config_path).resolve().parent / candidate_path).resolve()
+    return resolve_path(candidate, config_path)
 
 
 def _load_farm_polygon(
@@ -353,7 +351,7 @@ async def index():
     index_path = WEB_DIR / "index.html"
     if not index_path.exists():
         return HTMLResponse(
-            "<h1>Missing web UI</h1><p>Expected app/web/index.html</p>",
+            "<h1>Missing web UI</h1><p>Expected gpt_mission_planner/web/index.html</p>",
             status_code=404,
         )
     html = index_path.read_text(encoding="utf-8")
@@ -472,11 +470,7 @@ async def get_farm_polygons():
 @app.get("/schemas")
 async def get_schemas():
     try:
-        if not SCHEMAS_DIR.exists():
-            return {"schemas": []}
-        schemas = [p.stem for p in SCHEMAS_DIR.glob("*.xsd") if p.is_file()]
-        schemas.sort()
-        return {"schemas": schemas}
+        return {"schemas": list_schema_stems()}
     except Exception as e:
         logger.error(f"Error getting schemas: {e}")
         return {"schemas": []}
@@ -639,7 +633,7 @@ def _resend_fleet_mission(
     Endpoints are re-resolved from the live registry rather than reused from
     the original run -- a robot that rebooted onto a new IP still gets its tree.
     """
-    from fleet.models import Assignment, RobotPlan
+    from gpt_mission_planner.fleet.models import Assignment, RobotPlan
 
     try:
         with open(allocation_path, "r", encoding="utf-8") as f:
@@ -872,7 +866,10 @@ async def generate(request: str = Form(...), file: UploadFile = File(None)):
                     context_files.append(str(matches[0].resolve()))
 
             else:
-                context_files.extend(mission_cfg.get("context_files", []))
+                context_files.extend(
+                    str(_resolve_config_path(str(CONFIG_PATH), f))
+                    for f in mission_cfg.get("context_files", [])
+                )
 
             requested_farm_polygon_file = data.get("farmPolygonFile")
             if isinstance(requested_farm_polygon_file, str):

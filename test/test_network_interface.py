@@ -8,15 +8,13 @@ import json
 import threading
 import logging
 import tempfile
-import sys
 from pathlib import Path
 
 import pytest
 
 # Add app directory to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
 
-from network_interface import NetworkInterface
+from gpt_mission_planner.network_interface import NetworkInterface
 
 
 class MockServer:

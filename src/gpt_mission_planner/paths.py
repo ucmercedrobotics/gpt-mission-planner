@@ -1,0 +1,85 @@
+"""Where the planner's files live, independent of the working directory.
+
+Everything the package ships (prompts, schemas, the web UI, the default
+config) is located relative to this file, so the planner behaves the same
+whether it runs from a checkout, an installed wheel, or the Docker image.
+Files a user supplies (configs, context prompts, extra schemas) are looked up
+relative to the working directory first, so a project folder can override
+or extend what the package ships.
+"""
+
+import os
+from pathlib import Path
+
+PACKAGE_DIR: Path = Path(__file__).resolve().parent
+SCHEMAS_DIR: Path = PACKAGE_DIR / "schemas"
+CONFIG_DIR: Path = PACKAGE_DIR / "config"
+WEB_DIR: Path = PACKAGE_DIR / "web"
+SYSTEM_PROMPTS_DIR: Path = PACKAGE_DIR / "system_prompts"
+CONTEXT_DIR: Path = PACKAGE_DIR / "resources" / "context"
+
+DEFAULT_CONFIG: Path = CONFIG_DIR / "localhost.yaml"
+# Environment variable that selects the config for `gmp run` and `gmp serve`.
+CONFIG_ENV_VAR: str = "GMP_CONFIG"
+
+
+def config_path(explicit: str | os.PathLike | None = None) -> Path:
+    """The config to load: `explicit`, else $GMP_CONFIG, else the packaged default."""
+    chosen = explicit or os.getenv(CONFIG_ENV_VAR)
+    if not chosen:
+        return DEFAULT_CONFIG
+    return resolve_path(chosen)
+
+
+def resolve_path(
+    candidate: str | os.PathLike, config_file: str | os.PathLike | None = None
+) -> Path:
+    """Resolve a path named in a config file.
+
+    Tried in order: as given (absolute, or relative to the working directory),
+    relative to the config file's folder, relative to the package. When none
+    exists, the working-directory reading is returned so errors name it.
+    """
+    path = Path(candidate).expanduser()
+    if path.is_absolute():
+        return path
+
+    cwd_resolved = path.resolve()
+    if cwd_resolved.exists():
+        return cwd_resolved
+
+    if config_file is not None:
+        config_relative = (Path(config_file).resolve().parent / path).resolve()
+        if config_relative.exists():
+            return config_relative
+
+    package_relative = (PACKAGE_DIR / path).resolve()
+    if package_relative.exists():
+        return package_relative
+
+    return cwd_resolved
+
+
+def schema_search_dirs() -> list[Path]:
+    """Folders searched for XSDs: ./schemas (user-supplied), then the packaged ones."""
+    dirs = [Path.cwd() / "schemas", SCHEMAS_DIR]
+    return list(dict.fromkeys(d.resolve() for d in dirs))
+
+
+def resolve_schema(label: str) -> str:
+    """Turn a schema label such as 'schemas/amiga_btcpp.xsd' into a readable file.
+
+    Labels are what prompts show and what the model writes into
+    `schema_location`, so they stay short and stable. A label that is itself
+    a readable path is used as is; otherwise its file name is looked up in
+    `schema_search_dirs()`. Unresolvable labels are returned unchanged so the
+    caller's error names them.
+    """
+    if Path(label).is_file():
+        return label
+    name = Path(label).name
+    for directory in schema_search_dirs():
+        candidate = directory / name
+        if candidate.is_file():
+            return str(candidate)
+    return label

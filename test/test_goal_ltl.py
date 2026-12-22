@@ -146,6 +146,14 @@ def test_condition_macros_keep_positional_renaming():
     assert "#define hot (temp_reading > 30)" in match.macros
 
 
+def test_assert_true_macro_is_renamed_too():
+    match = match_macros(
+        "#define cup_seen (found == 1)", bt(sample("s")), "int cup_found;\n"
+    )
+    assert match.ok
+    assert "#define cup_seen (cup_found == 1)" in match.macros
+
+
 # --- SPIN -----------------------------------------------------------------
 
 needs_spin = pytest.mark.skipif(
@@ -153,11 +161,13 @@ needs_spin = pytest.mark.skipif(
 )
 
 
-def spin_passes(xml: str, macros: str, ltl: str, tmp_path: Path, run: str) -> bool:
+def spin_passes(
+    xml: str, macros: str, ltl: str, tmp_path: Path, run: str, schema: str = SCHEMA
+) -> bool:
     """Run the planner's SPIN check in tmp_path/run; True if no counterexample."""
     tmp_path = tmp_path / run
     tmp_path.mkdir()
-    compiler = PromelaCompiler(schema_actions([SCHEMA]), logging.getLogger("test"))
+    compiler = PromelaCompiler(schema_actions([schema]), logging.getLogger("test"))
     compiler.init_xml_tree(xml)
     promela = compiler.parse_code()
     match = match_macros(macros, xml, compiler.get_globals(), ltl)

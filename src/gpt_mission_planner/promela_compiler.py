@@ -3,7 +3,7 @@ import sys
 
 from lxml import etree
 
-from gpt_mission_planner.xml_types import ControlTags, ConditionalTags
+from gpt_mission_planner.xml_types import ConditionalTags, ControlTags, DecoratorTags
 
 # Promela types of the model; the action pool comes from the robot's schema(s)
 PROMELA_TYPES: str = """mtype = {{ {actions} }}; // actions of the robot's schema
@@ -16,6 +16,11 @@ typedef Task {{
     Action action;
 }};
 """
+
+
+class PromelaCompileError(Exception):
+    """The mission uses a node the Promela model cannot represent, so it cannot
+    be verified (rather than verified without that node)."""
 
 
 class PromelaCompiler:
@@ -102,45 +107,72 @@ class PromelaCompiler:
                         indent + t.get("name") + ".action.actionType = " + t.tag + ";\n"
                     )
                 # we assume its a Condition
+            elif t.tag == ControlTags.IfThenElse:
+                self._define_if_then_else(t, task_defs, execution_calls, indent)
+            elif t.tag == DecoratorTags.AlwaysSuccess:
+                # a Fallback's last resort; the model already continues when
+                # no branch is taken (`:: else -> skip`), so it adds nothing
+                continue
             elif t.tag in ConditionalTags.__dict__.values():
-                if t.tag == ConditionalTags.AssertTrue:
-                    result: str = t.get("result")
-                    if result is not None:
-                        execution_calls.insert(
-                            -2,
-                            (
-                                indent[:-4]
-                                + "select ({} : {}..{});\n\n".format(
-                                    result[1:-1], "0", "1"
-                                )
-                            ),
-                        )
-                        execution_calls.append(f"{result[1:-1]} == 1 ->\n")
-                        self.globals_used.append(result[1:-1])
-                    continue
-                elif t.tag == ConditionalTags.CheckValue:
-                    val: str = t.get("value")
-                    threshold: str = t.get("threshold")
-                    comp: str = t.get("comp")
-                    execution_calls.insert(
-                        -2,
-                        (
-                            indent[:-4]
-                            + "select ({} : {}..{});\n\n".format(
-                                val[1:-1],
-                                str(int(threshold) - 1),
-                                str(int(threshold) + 1),
-                            )
-                        ),
-                    )
-                    if val is not None and threshold is not None and comp is not None:
-                        execution_calls.append(
-                            f"{val[1:-1]} {self.xml_comp_to_promela[comp]} {threshold} ->\n"
-                        )
-                        self.globals_used.append(val[1:-1])
-                    continue
+                # the branch guard of the enclosing Fallback, which has already
+                # written `if` and `:: `; the select goes in front of them
+                select, guard = self._condition(t)
+                execution_calls.insert(-2, indent[:-4] + select)
+                execution_calls.append(guard)
             else:
-                self.logger.warning(f"Unknown tag in XML: {t.tag}")
+                raise PromelaCompileError(
+                    f"<{t.tag}> cannot be formally verified: the Promela model "
+                    "has no translation for it. Use only the robot's actions, "
+                    "conditions, Sequence, ReactiveSequence, Fallback, "
+                    "IfThenElse, RetryUntilSuccessful and AlwaysSuccess."
+                )
+
+    def _condition(self, t: etree._Element) -> tuple[str, str]:
+        """A condition's `select`, which lets SPIN try every outcome, and its
+        guard. The schema makes the attributes read here required."""
+        if t.tag == ConditionalTags.AssertTrue:
+            var: str = t.get("result")[1:-1]
+            select: str = f"select ({var} : 0..1);\n\n"
+            guard: str = f"{var} == 1 ->\n"
+        else:
+            var = t.get("value")[1:-1]
+            threshold: str = t.get("threshold")
+            comp: str = self.xml_comp_to_promela[t.get("comp")]
+            low, high = int(threshold) - 1, int(threshold) + 1
+            select = f"select ({var} : {low}..{high});\n\n"
+            guard = f"{var} {comp} {threshold} ->\n"
+        self.globals_used.append(var)
+        return select, guard
+
+    def _define_if_then_else(
+        self,
+        node: etree._Element,
+        task_defs: list[str],
+        execution_calls: list[str],
+        indent: str,
+    ) -> None:
+        """IfThenElse: a condition, then the Sequence to run if it holds and
+        the Sequence to run if it does not (the order the schema requires)."""
+        children = list(node)
+        if (
+            len(children) != 3
+            or children[0].tag not in ConditionalTags.__dict__.values()
+            or any(c.tag != ControlTags.Sequence for c in children[1:])
+        ):
+            raise PromelaCompileError(
+                "<IfThenElse> must hold one condition, then two <Sequence> "
+                "elements: the one to run if the condition holds, then the "
+                "one to run if it does not."
+            )
+        condition, then_branch, else_branch = children
+        select, guard = self._condition(condition)
+        execution_calls.append(indent + select)
+        execution_calls.append(indent + "if\n")
+        execution_calls.append(indent + ":: " + guard)
+        self._define_tree(then_branch, task_defs, execution_calls, indent + "    ")
+        execution_calls.append(indent + ":: else ->\n")
+        self._define_tree(else_branch, task_defs, execution_calls, indent + "    ")
+        execution_calls.append(indent + "fi\n")
 
 
 def main():

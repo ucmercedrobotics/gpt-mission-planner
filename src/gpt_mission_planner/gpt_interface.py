@@ -32,7 +32,7 @@ class LLMInterface:
         model: str = "openai:gpt-4o",
         max_tokens: int = 2000,
         reasoning_effort: str | None = "high",
-        context_template: str = "iros_2027",
+        context_template: str = "default",
         api_base: str | None = None,
         name: str | None = None,
     ):

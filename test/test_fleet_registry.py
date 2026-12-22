@@ -132,11 +132,11 @@ def test_unique_schemas_dedupes(registry):
     records = [
         make_record(robot_id="amiga-01", schema="amiga_btcpp"),
         make_record(robot_id="amiga-02", schema="amiga_btcpp"),
-        make_record(robot_id="husky-01", schema="clearpath_husky"),
+        make_record(robot_id="kinova-01", schema="kinova_gen3_6dof"),
     ]
     for record in records:
         registry.register(record)
-    assert registry.unique_schemas(records) == ["amiga_btcpp", "clearpath_husky"]
+    assert registry.unique_schemas(records) == ["amiga_btcpp", "kinova_gen3_6dof"]
 
 
 def test_static_robots_are_always_online(registry, clock):

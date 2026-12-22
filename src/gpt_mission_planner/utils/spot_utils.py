@@ -208,8 +208,9 @@ def match_macros(
             name = re.match(r"#define\s+(\w+)", line)
             forbidden_only = bool(name) and only_forbidden(name.group(1), ltl)
             line = ACTION_TERM.sub(_match, line)
-        elif paren and re.search(r"[<>]=?", paren.group(1)):
-            # condition macro: replace its variable with the next global
+        elif paren and re.search(r"[<>]=?|[=!]=", paren.group(1)):
+            # condition macro (CheckValue's comparison, AssertTrue's `== 1`):
+            # replace its variable with the next global
             var = re.search(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\b", paren.group(1))
             if var and global_index < len(globals_vars):
                 line = line.replace(var.group(1), globals_vars[global_index])

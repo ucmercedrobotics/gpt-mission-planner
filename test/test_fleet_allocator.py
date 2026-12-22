@@ -282,21 +282,21 @@ def test_mixed_schemas_reach_the_prompt(logger):
         {
             "assignments": [
                 {"robot_id": "amiga-01", "sub_mission": "Sample leaves."},
-                {"robot_id": "husky-01", "sub_mission": "Take CO2 readings."},
+                {"robot_id": "kinova-01", "sub_mission": "Pick up the sample."},
             ]
         }
     )
     gpt = FakeGPT([response])
     robots = [
         make_robot("amiga-01", "amiga_btcpp", ["SampleLeaf"]),
-        make_robot("husky-01", "clearpath_husky", ["takeCO2Reading"]),
+        make_robot("kinova-01", "kinova_gen3_6dof", ["pickObject"]),
     ]
-    plan = FleetAllocator(logger).allocate(gpt, "Sample and measure.", robots, None)
+    plan = FleetAllocator(logger).allocate(gpt, "Sample and pick up.", robots, None)
     assert len(plan.assignments) == 2
     assert "amiga_btcpp" in gpt.prompts[0]
-    assert "clearpath_husky" in gpt.prompts[0]
+    assert "kinova_gen3_6dof" in gpt.prompts[0]
     assert "SampleLeaf" in gpt.prompts[0]
-    assert "takeCO2Reading" in gpt.prompts[0]
+    assert "pickObject" in gpt.prompts[0]
 
 
 if __name__ == "__main__":

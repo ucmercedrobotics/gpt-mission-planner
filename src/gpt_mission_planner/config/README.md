@@ -47,6 +47,7 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 | --- | --- | --- |
 | `max_tokens` | int | Maximum tokens in each LLM response. |
 | `reasoning_effort` | string | Reasoning effort sent to every model (`none`, `low`, `medium`, `high`). Defaults to `high`. Temperature is never sent. |
+| `system_prompt` | string | System prompt for mission generation: the name of a prompt in [system_prompts/](../system_prompts/), or the path of a `.j2` file, such as a paper prompt in [experiments/system_prompts/](../../../experiments/system_prompts/). Defaults to `default`. |
 
 ### `planner.validation`
 
@@ -146,8 +147,8 @@ Example static robot:
 
 ```yaml
 static_robots:
-  - robot_id: husky-bench
-    schema: clearpath_husky   # schemas/<schema>.xsd
+  - robot_id: kinova-bench
+    schema: kinova_gen3_6dof   # schemas/<schema>.xsd
     host: 192.168.1.20
     port: 12346
 ```

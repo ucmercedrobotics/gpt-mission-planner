@@ -1,0 +1,20 @@
+<root BTCPP_format="4" schema_location="schemas/minimal_robot.xsd">
+  <Mission>Go to the kitchen. If there is a cup, bring it to the table.</Mission>
+  <BehaviorTree ID="MainTree">
+    <Sequence>
+      <MoveTo name="go_to_kitchen" location="kitchen"/>
+      <DetectObject name="look_for_cup" object="cup" found="{cup_found}"/>
+      <IfThenElse>
+        <AssertTrue name="cup_is_there" result="{cup_found}"/>
+        <Sequence>
+          <PickUp name="pick_up_cup" object="cup"/>
+          <MoveTo name="go_to_table" location="table"/>
+          <Place name="place_cup_on_table" location="table"/>
+        </Sequence>
+        <Sequence>
+          <MoveTo name="return_to_dock" location="charging_dock"/>
+        </Sequence>
+      </IfThenElse>
+    </Sequence>
+  </BehaviorTree>
+</root>

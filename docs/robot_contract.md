@@ -267,7 +267,7 @@ replan that takes a different route can still be checked against it.
 Routing keys on `robot_id`, not on which schema validated: two robots running the same XSD produce
 two plans that validate identically, so the schema alone cannot tell them apart. The matched schema
 is used as a cross-check — a plan generated for an Amiga that only validates against
-`clearpath_husky.xsd` is treated as a mis-generation and retried.
+`kinova_gen3_6dof.xsd` is treated as a mis-generation and retried.
 
 ---
 
@@ -288,7 +288,7 @@ curl -s http://localhost:8003/robots | python3 -m json.tool
 Then ask for a mission covering the whole orchard and watch it split across the two.
 
 Useful flags on the mock: `--reject "battery too low"` to exercise the rejection path, `--no-ack`
-to imitate a receiver that predates the ack frame, `--schema clearpath_husky` to test a mixed
+to imitate a receiver that predates the ack frame, `--schema kinova_gen3_6dof` to test a mixed
 fleet, and `--print-xml` to dump the behavior tree it received.
 
 If your real BT executor is already listening on the port, pass `--no-listen` and the mock becomes

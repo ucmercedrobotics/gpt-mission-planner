@@ -1,28 +1,26 @@
 # Robot contract
 
-What a robot must implement to be discovered by the mission planner and receive work.
+What a robot implements to be discovered by the planner and receive missions: three HTTP calls
+to the planner, one TCP listener. Reference implementation:
+[`scripts/mock_robot.py`](../scripts/mock_robot.py) (standard library only; runs on the robot
+as-is).
 
-Three HTTP calls out, one TCP listener. Nothing else. A complete, runnable reference
-implementation lives in [`scripts/mock_robot.py`](../scripts/mock_robot.py) — standard library
-only, so it also runs on the robot as-is. Develop against it before wiring up the real thing.
-
-The planner and the robots are assumed to be on the same network, but **not** the same machine.
+The planner and robots share a network, not a machine.
 
 ---
 
-## 0. What the robot needs to know
+## 0. Configuration
 
-One value: the planner's discovery URL, `http://<planner-host>:8003`. The port is fixed by
-`fleet.discovery.port` and is the same whether the operator launched the web app or the CLI.
-
-If `fleet.auth_token` is set on the planner, every call below must also carry that value in an
-`X-Fleet-Token` header. It is unset by default.
+- Discovery URL: `http://<planner-host>:8003` (`fleet.discovery.port`), for both the web app and
+  the CLI.
+- If `fleet.auth_token` is set, send it in an `X-Fleet-Token` header on every call. Unset by
+  default.
 
 ---
 
 ## 1. Register
 
-Once, at robot startup.
+Once, at startup.
 
 ```http
 POST /robots/register
@@ -53,15 +51,15 @@ Content-Type: application/json
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `robot_id` | yes | Stable across reboots (serial or hostname). Used in URLs and log filenames, so no `/` or `\`. |
-| `schema` | yes | XSD stem naming the action pool this robot executes, e.g. `amiga_btcpp`. `amiga_btcpp.xsd` and `schemas/amiga_btcpp.xsd` are also accepted and reduced to the stem. |
-| `bt_endpoint.port` | yes | Where your behavior-tree receiver listens. |
-| `bt_endpoint.host` | no | **Send `null`.** See below. |
-| `schema_sha256` | no | sha256 of the robot's copy of the XSD. Lets the planner warn on drift. |
-| `capabilities.actions` | no | Subset of the schema's actions this robot can actually execute. Omit to mean "all of them". Extra keys are allowed and preserved. |
-| `status` | no | `idle` \| `busy` \| `error`. Defaults to `idle`. |
+| `robot_id` | yes | Stable across reboots (serial or hostname). No `/` or `\` (used in URLs and log filenames). |
+| `schema` | yes | XSD stem of the robot's action pool, e.g. `amiga_btcpp`. `amiga_btcpp.xsd` and `schemas/amiga_btcpp.xsd` are reduced to the stem. |
+| `bt_endpoint.port` | yes | Port of the behavior-tree receiver. |
+| `bt_endpoint.host` | no | Send `null`: the planner uses the request's source IP, which works through NAT and port-mapped containers. Set it only behind a port-forward the planner cannot infer. |
+| `schema_sha256` | no | sha256 of the robot's XSD. Enables drift warnings. |
+| `capabilities.actions` | no | Subset of the schema's actions the robot executes. Omitted = all. Extra keys are preserved. |
+| `status` | no | `idle` \| `busy` \| `error`. Default `idle`. |
 | `battery_pct` | no | 0.0–1.0. Robots below `fleet.allocation.min_battery_pct` are skipped. |
-| `heartbeat_interval_s` | no | Defaults to 5. |
+| `heartbeat_interval_s` | no | Default 5. |
 
 Response:
 
@@ -76,20 +74,12 @@ Response:
 }
 ```
 
-**Send `bt_endpoint.host: null`.** A robot rarely knows which of its interfaces the planner can
-reach, and an address that is correct locally (`127.0.0.1`, `0.0.0.0`) is useless to the planner.
-With `null`, the planner uses the source IP of the registration request, which is by construction
-an address that reaches you — including through NAT, such as the planner running in a
-port-mapped container. Send an explicit host only when you are behind a port-forward whose external
-address the planner cannot infer.
-
-**Registration is idempotent.** Re-POST on reconnect, on config change, or whenever a heartbeat
-returns 404. The same `robot_id` replaces the previous record.
-
-**`schema_known: false`** means the planner has no `schemas/<schema>.xsd`. The robot still appears
-in the roster — so an operator can see it and diagnose the mismatch — but it will never be given
-work. **`schema_matches: false`** means the planner has that schema but its bytes differ from the
-`schema_sha256` you sent; plans may reference actions your build does not implement.
+- Registration is idempotent: re-POST on reconnect, on config change, or when a heartbeat returns
+  404. The same `robot_id` replaces the previous record.
+- `schema_known: false`: the planner has no `schemas/<schema>.xsd`. The robot is listed but never
+  assigned work.
+- `schema_matches: false`: the planner's copy of the schema differs from `schema_sha256`. Plans
+  may use actions the robot does not implement.
 
 ---
 
@@ -110,29 +100,25 @@ POST /robots/amiga-01/heartbeat
 }
 ```
 
-All fields optional; an empty body `{}` is a valid liveness ping. Response is `{"ok": true}`.
+All fields optional; `{}` is a valid ping. Response: `{"ok": true}`.
 
-**A 404 means the planner restarted and lost the roster.** Re-register and carry on — this is the
-expected recovery path, not an error.
+**404** = the planner restarted and lost the roster. Re-register.
 
-How the planner reads silence:
-
-| Since last heartbeat | State | Given new work? |
+| Since last heartbeat | State | Assigned new work |
 | --- | --- | --- |
-| ≤ `stale_after_s` (8s) | `online` | yes, if `idle` |
-| ≤ `heartbeat_ttl_s` (15s) | `stale` | no |
-| beyond that | `offline` | no |
+| ≤ `stale_after_s` (8 s) | `online` | yes, if `idle` |
+| ≤ `heartbeat_ttl_s` (15 s) | `stale` | no |
+| > `heartbeat_ttl_s` | `offline` | no |
+| > max(300 s, 20 × `heartbeat_ttl_s`) | removed | no |
 
-Robots stay visible in the UI while offline, then are forgotten after a longer interval. Only
-`online` **and** `idle` robots with a known schema and enough battery are eligible for allocation,
-so **set `status` to `busy` while executing and back to `idle` when done** — otherwise the planner
-will hand you a second mission on top of the first.
+Eligible for allocation: `online`, `idle`, known schema, battery ≥ `min_battery_pct`. Set
+`status: busy` while executing and `idle` when done, or the planner can assign a second mission.
 
 ---
 
 ## 3. Deregister
 
-On clean shutdown. Optional — skipping it just means the TTL takes ~15s to notice.
+Optional, on clean shutdown. Without it, the robot goes `offline` after `heartbeat_ttl_s`.
 
 ```http
 DELETE /robots/amiga-01
@@ -142,67 +128,47 @@ DELETE /robots/amiga-01
 
 ## 4. Receive a mission
 
-**The robot is the listener.** The planner is the TCP *client* for missions: it connects out to
-`bt_endpoint.port` on your machine. It never listens on that port itself, which is why the mission
-port is deliberately not published by the planner's container — doing so would make docker-proxy
-bind it on the host and steal it from a robot running there.
-
-Frames 1 and 2 are unchanged from the single-robot protocol; frame 3 is the only addition, and it
-comes from you.
+The robot listens; the planner connects to `bt_endpoint.port` as a TCP client. The planner's
+container does not publish this port, so a robot can bind it on the same host.
 
 ```
 PLANNER -> ROBOT   [uint32 BE len][ XML behavior tree                   ]
 PLANNER -> ROBOT   [uint32 BE len][ JSON site payload + mission metadata ]  (omitted if neither)
-                   -- planner half-closes its write side here --
+                   -- planner calls shutdown(SHUT_WR) --
 ROBOT   -> PLANNER [uint32 BE len][ JSON ack                            ]
 ```
 
-Lengths are 4-byte big-endian unsigned ints. XML is raw bytes; JSON is UTF-8.
+| Frame | Direction | Content |
+| --- | --- | --- |
+| 1 | planner → robot | 4-byte big-endian length, then raw XML bytes |
+| 2 (optional) | planner → robot | 4-byte big-endian length, then a UTF-8 JSON object: the site plugin's payload plus `mission` |
+| 3 (optional) | robot → planner | 4-byte big-endian length, then the UTF-8 JSON ack |
 
-### Frame reference
+- Read frames until EOF (the planner half-closes after its last frame), then write the ack on
+  the same socket.
+- Frame 2 keys other than `mission` come from the site plugin (`mission.site`,
+  [adding_a_site.md](adding_a_site.md)). Without a site, frame 2 holds only `mission` and is sent
+  only when there is a goal spec or a fleet share.
+- Orchard plugin ([orchard.md](orchard.md)): `traversal_axis`, `trees`
+  (`tree_index,row,col,lat,lon`), `aisle_entrances`, `aisle_to_entrance_indices`.
 
-| Order | Field | Type/Size | Description |
-| --- | --- | --- | --- |
-| 1 | `xml_length` | 4 bytes (uint32, big-endian) | Length of the XML payload in bytes |
-| 2 | `xml_payload` | `xml_length` bytes | Raw XML file bytes |
-| 3 (optional) | `json_length` | 4 bytes (uint32, big-endian) | Length of the JSON payload in bytes |
-| 4 (optional) | `json_payload` | `json_length` bytes | UTF-8 JSON object: the site plugin's payload, plus `mission` |
-| 5 (optional) | `ack_length` + `ack_payload` | 4 bytes + N | **Robot → planner.** UTF-8 JSON acknowledgement |
-
-- The keys of frame 2, apart from `mission`, come from the configured site plugin
-  (`mission.site`, see [adding_a_site.md](adding_a_site.md)). Without a site, frame 2 holds only
-  `mission` and is sent only when there is a goal spec or a fleet share; otherwise only fields 1–2
-  are sent. Planners before site plugins sent `"trees": []` in this case, so read `trees` with a
-  default.
-- The orchard plugin ([orchard.md](orchard.md)) sends its tree map: minimal tree fields
-  (`tree_index,row,col,lat,lon`), with aisle entrances published separately via
-  `aisle_entrances` + `aisle_to_entrance_indices`. (These were called `row_entrances` /
-  `row_to_entrance_indices` before aisle-based traversal landed.)
-
-### Knowing when the payload ends
-
-After its last frame the planner calls `shutdown(SHUT_WR)`. Your reads hit EOF exactly as they did
-before — so a "read frames until `recv` returns empty" loop is still correct — but the socket
-remains writable in your direction, so you can still send the ack. This is the one detail worth
-getting right: if the planner simply held the connection open waiting for an ack, a receiver
-looping until EOF would deadlock.
-
-### The ack
+### Ack
 
 ```json
 {"accepted": true, "robot_id": "amiga-01", "mission_id": "a3f1c9", "error": null}
 ```
 
-Reject with `{"accepted": false, ..., "error": "battery too low"}` and the planner reports that
-robot as `rejected` instead of claiming success. If you close without acking, the planner records
-`unacknowledged` and moves on — so an existing receiver that has not implemented this yet keeps
-working.
+| Robot response | Planner records |
+| --- | --- |
+| `"accepted": true` | `dispatched` |
+| `"accepted": false, "error": "<reason>"` | `rejected`, with the reason |
+| Close without ack | `unacknowledged` |
+| Connection or send fails | `unreachable` |
 
-### The mission metadata
+### Fleet mission metadata
 
-Frame 2 is the site payload, plus one additive `mission` key. For a fleet mission, `mission`
-carries this robot's share of the site: the keys of the site plugin's `site_data`, and the
-others' shares under `fleet`. With the orchard plugin it looks like this:
+For a fleet mission, `mission` holds this robot's share (the keys of the plugin's `site_data`)
+and the other robots' shares under `fleet`. Orchard example:
 
 ```json
 {
@@ -223,22 +189,18 @@ others' shares under `fleet`. With the orchard plugin it looks like this:
 }
 ```
 
-- The **full** site payload goes to every robot; the orchard's `assigned_*` keys scope what this
-  robot is responsible for. Another site plugin has its own keys here, or none.
-- Aisles are the driving lanes **between** tree lines, numbered from 1. With `traversal_axis:
-  "row"` there are `rows - 1` of them and aisle *k* lies between row *k* and row *k+1*; with
-  `"column"` the same holds for columns.
-- `fleet` is advisory — it names the zones other robots own so you can stay out of them.
-- Echo `mission_id` back in your ack, and report it as `current_mission_id` in heartbeats while you
-  execute. That is what closes the loop for the operator.
+- Every robot receives the full site payload; `assigned_*` scopes this robot's work.
+- Aisles are the lanes between tree lines, numbered from 1. With `traversal_axis: "row"` there
+  are `rows - 1` aisles, aisle *k* between rows *k* and *k+1*; likewise for `"column"`.
+- `fleet` is advisory: zones owned by other robots.
+- Echo `mission_id` in the ack and send it as `current_mission_id` in heartbeats while executing.
 
-### The goal spec (single-robot missions)
+### Goal spec (single-robot missions)
 
-When formal verification is on, a single-robot mission carries the verified LTL goal spec in
-`mission` instead of the fleet fields. That includes a fleet with exactly one eligible robot: the
-planner then plans one verified mission for that robot's schema and sends it to its `bt_endpoint`.
-Fleet missions over two or more robots are not verified and carry no spec. It says **what** the mission must achieve, not the route, so a
-replan that takes a different route can still be checked against it.
+With formal verification on, a single-robot mission carries its verified LTL goal spec in
+`mission`. This includes a fleet with exactly one eligible robot. Missions split across two or
+more robots are not verified and carry no spec. The spec defines what the mission must achieve,
+not the route, so a replan can be checked against it.
 
 ```json
 "mission": {
@@ -250,58 +212,62 @@ replan that takes a different route can still be checked against it.
 }
 ```
 
-- `goal_tasks` are the `name` attributes of the behavior-tree tasks that achieve the goals. Task
-  names in the tree are unique. A replan must keep these tasks; the other tasks are route.
-- `ltl_macros` defines one atomic proposition per goal: true once the named task has run with that
-  action type. `ltl` is the SPIN formula over those propositions. A goal that the request forbids
-  and the plan does not contain is defined as `(0)`, never true.
-- `ltl_sha256` is the sha256 of `ltl_macros + "\n" + ltl`.
-- A resend of the same mission sends the same spec.
+| Key | Meaning |
+| --- | --- |
+| `goal_tasks` | `name` attributes of the tasks that achieve the goals (unique in the tree). A replan must keep them; other tasks are route. |
+| `ltl_macros` | One proposition per goal: true once the named task has run with that action type. A forbidden goal absent from the plan is `(0)`. |
+| `ltl` | SPIN formula over the propositions. |
+| `ltl_sha256` | sha256 of `ltl_macros + "\n" + ltl`. Identical on resend. |
 
 ---
 
-## 5. How the planner uses all this
+## 5. Fleet planning
 
-1. Every eligible robot's schema is collected and **deduplicated** — two Amigas contribute one copy
-   of `amiga_btcpp.xsd` to the prompt.
-2. One LLM call divides the mission across the roster, honouring each robot's action pool.
-3. One behavior tree is generated per robot, validated against **every** available schema until one
-   accepts it.
-4. Each tree is sent to the `bt_endpoint` that robot registered.
+1. Eligible robots' schemas are collected and deduplicated (two Amigas → one `amiga_btcpp.xsd`
+   in the prompt).
+2. One LLM call divides the mission across the roster, respecting each robot's action pool.
+3. One behavior tree is generated per robot and validated against the available schemas.
+4. Each tree is sent to its robot's `bt_endpoint`.
 
-Routing keys on `robot_id`, not on which schema validated: two robots running the same XSD produce
-two plans that validate identically, so the schema alone cannot tell them apart. The matched schema
-is used as a cross-check — a plan generated for an Amiga that only validates against
-`kinova_gen3_6dof.xsd` is treated as a mis-generation and retried.
+Routing uses `robot_id`, not the validating schema. A plan for a robot that validates only
+against a different robot's schema is treated as a mis-generation and retried.
 
 ---
 
-## 6. Trying it
+## 6. Testing with the mock robot
 
 ```bash
-# terminal 1 - planner (needs fleet.enabled: true in the config)
-make prod
+# terminal 1: planner with fleet discovery and the orchard site
+make prod CONFIG=orchard.yaml
 
-# terminals 2 and 3 - two robots on different BT ports
-python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346 --planner http://localhost:8003
-python3 scripts/mock_robot.py --robot-id amiga-02 --bt-port 12347 --planner http://localhost:8003
+# terminals 2 and 3: two robots on different BT ports
+python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346
+python3 scripts/mock_robot.py --robot-id amiga-02 --bt-port 12347
 
-# confirm discovery
+# check discovery
 curl -s http://localhost:8003/robots | python3 -m json.tool
 ```
 
-Then ask for a mission covering the whole orchard and watch it split across the two.
+Request a mission covering the whole orchard; it is split between the two robots.
 
-Useful flags on the mock: `--reject "battery too low"` to exercise the rejection path, `--no-ack`
-to imitate a receiver that predates the ack frame, `--schema kinova_gen3_6dof` to test a mixed
-fleet, and `--print-xml` to dump the behavior tree it received.
+| Flag | Effect |
+| --- | --- |
+| `--planner <url>` | Discovery URL (default `http://localhost:8003`) |
+| `--reject "<reason>"` | Reject every mission |
+| `--no-ack` | Close without acking |
+| `--schema kinova_gen3_6dof` | Register a different schema (mixed fleet) |
+| `--print-xml` | Print the received behavior tree |
+| `--no-listen` | Register and heartbeat only; missions go to your real executor on `--bt-port` |
+| `--no-register` | Listen only, no fleet registration |
 
-If your real BT executor is already listening on the port, pass `--no-listen` and the mock becomes
-a discovery client only — registration and heartbeats — while missions go to your executor:
+`Address already in use` on `--bt-port`: the port is held by your executor (use `--no-listen`)
+or another mock (use another port).
 
-```bash
-python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346 --no-listen
-```
+---
 
-`Address already in use` on `--bt-port` means something already holds it: either your real
-executor (use `--no-listen`) or another mock (use a different `--bt-port`).
+## Compatibility
+
+- Planners before site plugins always sent `"trees": []` in frame 2. Read `trees` with a default.
+- `aisle_entrances` / `aisle_to_entrance_indices` were previously `row_entrances` /
+  `row_to_entrance_indices`.
+- Receivers without ack support still work; the planner records `unacknowledged`.

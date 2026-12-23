@@ -1,22 +1,13 @@
 # Adding a site
 
-The planner keeps two kinds of knowledge apart:
+Robot capabilities come from its XSD schema ([adding_a_robot.md](adding_a_robot.md)). Knowledge
+of the work site (orchard, warehouse, building) comes from a **site plugin**. Reference plugin:
+[`gpt_mission_planner.sites.orchard`](../src/gpt_mission_planner/sites/orchard/).
 
-- **The robot**: what it can do. This comes from its XSD schema
-  ([adding_a_robot.md](adding_a_robot.md)).
-- **The site**: the place where the robots work, such as an orchard, a warehouse or a building.
-  This comes from a **site plugin**.
+## When to write a plugin
 
-The planner core never assumes a kind of site. The orchard support that we use in the field is
-one plugin, [`gpt_mission_planner.sites.orchard`](../src/gpt_mission_planner/sites/orchard/), and
-it is the worked example in this guide.
-
-## Do you need a plugin?
-
-Often you don't. A context file is plain text that goes into every prompt. It is enough to give
-the LLM the names of places, their coordinates or the site's rules, as
-[examples/minimal_robot/](../examples/minimal_robot/) does. Write a plugin when the site needs
-code, for example to:
+Place names, coordinates and site rules fit in a plain-text context file; no plugin needed (see
+[examples/minimal_robot/](../examples/minimal_robot/)). Write a plugin when the site needs code:
 
 | Need | Hook | The orchard plugin |
 | --- | --- | --- |
@@ -27,14 +18,12 @@ code, for example to:
 | Let the operator switch between layouts | `options`, `with_option` | Lists the files in `farm_polygons/` as **Site layout** |
 | View or resend saved missions | `saved_state`, `from_saved` | Saves the tree map with the mission |
 
-Every hook has a default that does nothing, so a plugin overrides only what it needs. The
-interface, with a docstring for each hook, is in
+Every hook defaults to a no-op; override only what you need. Interface and per-hook docstrings:
 [sites/base.py](../src/gpt_mission_planner/sites/base.py).
 
 ## 1. Write the plugin
 
-A plugin is a subclass of `Site`. Here is a warehouse whose zones the operator lists in the
-configuration:
+Subclass `Site`. Example: a warehouse with zones listed in the configuration.
 
 ```python
 # my_warehouse/site.py
@@ -82,37 +71,36 @@ class WarehouseSite(Site):
                 claimed[zone] = a.robot_id
 ```
 
-Some rules that the planner relies on:
+Plugin rules:
 
-- `from_config` gets the `mission.site` mapping. Resolve file paths in it with
+- `from_config` receives the `mission.site` mapping. Resolve file paths with
   `gpt_mission_planner.paths.resolve_path(path, config_path)`. If the layout cannot be loaded,
-  raise `SiteUnavailable`: the planner then logs the reason and runs without a site.
-- The packaged system prompt names no robot and no site. Put the site's rules in its context
-  files, as the orchard does with its driving rules and with which moves to retry.
-- `robot_payload` returns a JSON object. The planner adds a `mission` key to it, which holds the
-  goal spec or the robot's share of a fleet mission, so don't use that key yourself.
-- An allocation prompt can ask the LLM for a `site_data` object in each assignment (see
-  [orchard_fleet.j2](../src/gpt_mission_planner/sites/orchard/orchard_fleet.j2)). In
-  `check_allocation`, validate and normalise it in place. A `ValueError` goes back to the LLM
-  with its message, as a schema error does. The robot receives its `site_data` keys under
-  `mission`, and the other robots' shares under `mission.fleet`.
-- `map_overlay` is used only when `has_map = True`. It returns GPS points:
-  `{"points": [{"lat", "lon"}], "visits": [{"lat", "lon", "order", "label"}]}`. The web
-  interface draws the outline of `points` and a numbered pin for each visit. A site without GPS
-  coordinates leaves `has_map` false, and the web interface shows no map.
+  raise `SiteUnavailable`; the planner logs the reason and runs without a site.
+- Put site rules in the plugin's context files. The packaged system prompt names no robot or
+  site.
+- `robot_payload` returns a JSON object. Do not use the key `mission`; the planner adds it (goal
+  spec or fleet share).
+- An allocation prompt may ask the LLM for a `site_data` object per assignment (see
+  [orchard_fleet.j2](../src/gpt_mission_planner/sites/orchard/orchard_fleet.j2)). Validate and
+  normalise it in place in `check_allocation`. A raised `ValueError` is sent back to the LLM like
+  a schema error. Robots receive their `site_data` keys under `mission`, other robots' shares
+  under `mission.fleet`.
+- `map_overlay` is used only when `has_map = True`. Return
+  `{"points": [{"lat", "lon"}], "visits": [{"lat", "lon", "order", "label"}]}`: the web interface
+  draws the `points` outline and a numbered pin per visit. Sites without GPS keep
+  `has_map = False` (no map).
 
 ## 2. Register it
 
-Declare the plugin in your package's `pyproject.toml`, under the planner's entry-point group:
+In your package's `pyproject.toml`:
 
 ```toml
 [project.entry-points."gpt_mission_planner.sites"]
 warehouse = "my_warehouse.site:WarehouseSite"
 ```
 
-Install your package next to the planner (`pip install -e .`, or add it to the Docker image). The
-planner finds every installed plugin by its name. A plugin with the same name as a built-in one
-replaces it.
+Install it alongside the planner (`pip install -e .`, or add it to the Docker image). Installed
+plugins are found by name; a plugin named like a built-in one replaces it.
 
 ## 3. Select it in the configuration
 
@@ -129,19 +117,19 @@ mission:
       aisle_a: {x: 12, y: 3}
 ```
 
-The keys under `site`, apart from `type`, belong to your plugin. If `type` names no installed
-plugin, the planner refuses to start and lists the plugins it knows.
+Keys under `site` other than `type` are passed to the plugin. An unknown `type` stops the planner
+at startup with a list of installed plugins.
 
 ## 4. Test it
 
-[test/test_sites.py](../test/test_sites.py) tests the orchard plugin and a small warehouse plugin
-like the one above. Use it as a template. To see the frame 2 that a robot receives, run
-[scripts/mock_robot.py](../scripts/mock_robot.py), which logs the keys of frame 2 and each
-robot's share of a fleet mission.
+- Template: [test/test_sites.py](../test/test_sites.py) (orchard plugin and a warehouse plugin
+  like the one above).
+- Robot-side view: [scripts/mock_robot.py](../scripts/mock_robot.py) logs the frame 2 keys and
+  each robot's fleet share.
 
-## The orchard plugin
+## Orchard plugin files
 
-The orchard plugin is in [sites/orchard/](../src/gpt_mission_planner/sites/orchard/):
+[sites/orchard/](../src/gpt_mission_planner/sites/orchard/):
 
 | File | What it does |
 | --- | --- |
@@ -152,5 +140,5 @@ The orchard plugin is in [sites/orchard/](../src/gpt_mission_planner/sites/orcha
 | `orchard_fleet.j2` | The allocation request, which asks for `assigned_aisles` and `assigned_tree_indices` in `site_data` |
 | `overlay.py` | Finds the trees that a mission visits (`MoveToTreeID`), for the map |
 
-Its configuration is described in the
+Configuration:
 [configuration reference](../src/gpt_mission_planner/config/README.md#the-orchard-site-type-orchard).

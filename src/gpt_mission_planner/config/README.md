@@ -47,7 +47,7 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 | Key | Type | Description |
 | --- | --- | --- |
 | `max_tokens` | int | Maximum tokens in each LLM response. |
-| `reasoning_effort` | string | Reasoning effort sent to every model (`none`, `low`, `medium`, `high`). Defaults to `high`. Temperature is never sent. |
+| `reasoning_effort` | string | Reasoning effort sent to every model (`none`, `low`, `medium`, `high`). `default.yaml`: `medium`; `high` if omitted. Temperature is never sent. |
 | `system_prompt` | string | System prompt for mission generation: the name of a prompt in [system_prompts/](../system_prompts/), or the path of a `.j2` file, such as a paper prompt in [experiments/system_prompts/](../../../experiments/system_prompts/). Defaults to `default`. |
 
 ### `planner.validation`
@@ -55,7 +55,7 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 | Key | Type | Description |
 | --- | --- | --- |
 | `lint_xml` | bool | Validate the generated mission XML against the schemas in `mission.schema_paths`. The web app can override this per request. |
-| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `spin_path` and BT.CPP schemas: the actions that SPIN models are read from each schema's `<xs:group name="ActionGroup">`. The Docker image includes SPIN and Spot. |
+| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with Spot and SPIN. Requires `spin_path` and BT.CPP schemas: the actions that SPIN models are read from each schema's `<xs:group name="ActionGroup">`. The Docker image includes SPIN and Spot. |
 
 ### `planner.formal_verification`
 
@@ -70,7 +70,7 @@ Only used when `planner.validation.ltl_enabled` is `true`.
 ## `llm`
 
 Model names use [LiteLLM](https://docs.litellm.ai/docs/providers) format, e.g.
-`openai/gpt-5.2`, `claude-sonnet-4-20250514`, `hosted_vllm/openai/gpt-oss-120b`.
+`openai/gpt-6.2-sol`, `anthropic/claude-opus-5-5`, `hosted_vllm/openai/gpt-oss-120b`.
 
 ### `llm.routing`
 
@@ -120,8 +120,8 @@ If neither layout can be read, the planner logs a warning and runs without a sit
 
 The orchard adds its own context file to the prompt, the farm layout and driving rules in
 [sites/orchard/orchard_context.j2](../sites/orchard/orchard_context.j2), so do not list it in
-`context_files`. Other `.j2` context files get the variables `farm_polygon` and `tree_points`,
-as `sites/orchard/orchard_raw_gps.j2` does ([docs/orchard.md](../../../docs/orchard.md)).
+`context_files`. Other `.j2` context files get the variables `farm_polygon` and `tree_points`;
+`sites/orchard/orchard_raw_gps.j2` uses them to list every tree's GPS position.
 
 #### Farm polygon files
 
@@ -146,6 +146,9 @@ In any other order the web app can't draw the trees in the right places.
 | `tcp.port` | int | Port for `tcp.host`. |
 
 ## `fleet`
+
+Default = value used when the key is omitted. `default.yaml` sets `allocation.min_battery_pct: 0.2`
+and `allocation.max_robots_per_mission: 4`.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

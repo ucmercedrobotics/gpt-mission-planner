@@ -69,6 +69,7 @@ gpt_mission_planner = [
   "config/farm_polygons/*.yaml",
   "resources/**/*",
   "schemas/*.xsd",
+  "sites/*/*.j2",
   "system_prompts/*.j2",
   "web/*",
 ]

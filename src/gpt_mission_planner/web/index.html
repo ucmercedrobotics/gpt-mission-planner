@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
-    <div id="map" aria-label="Interactive map background"></div>
+    <div id="map" aria-label="Interactive map background" hidden></div>
     <div class="app">
       <div class="missions-wrapper">
         <button
@@ -91,7 +91,7 @@
           </svg>
         </button>
         <section id="settingsPanel" class="card settings-panel is-hidden" aria-label="Settings" hidden>
-          <div class="row">
+          <div class="row" id="targetModeRow" hidden>
             <label for="targetMode">Target</label>
             <select id="targetMode">
               <option value="fleet">Auto (discovered fleet)</option>
@@ -106,9 +106,9 @@
             <label for="context">Context files</label>
             <select id="context" multiple size="6"></select>
           </div>
-          <div class="row">
-            <label for="farm">Farm</label>
-            <select id="farm"></select>
+          <div class="row" id="siteRow" hidden>
+            <label for="site">Site layout</label>
+            <select id="site"></select>
           </div>
           <div class="row">
             <label>

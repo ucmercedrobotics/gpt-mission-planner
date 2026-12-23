@@ -1,6 +1,7 @@
 const schemaSelect = document.getElementById("schema");
 const contextSelect = document.getElementById("context");
-const farmSelect = document.getElementById("farm");
+const siteSelect = document.getElementById("site");
+const siteRow = document.getElementById("siteRow");
 const promptInput = document.getElementById("prompt");
 let sttOutput = null;
 const resultOutput = document.getElementById("result");
@@ -30,6 +31,7 @@ const sendSavedMissionBtn = document.getElementById("sendSavedMission");
 const clearSavedMissionBtn = document.getElementById("clearSavedMission");
 const clearAllMissionsBtn = document.getElementById("clearAllMissions");
 const targetModeSelect = document.getElementById("targetMode");
+const targetModeRow = document.getElementById("targetModeRow");
 const schemaRow = document.getElementById("schemaRow");
 const tcpHostRow = document.getElementById("tcpHostRow");
 const tcpPortRow = document.getElementById("tcpPortRow");
@@ -316,8 +318,8 @@ const loadSavedMission = async () => {
     if (payload.result && resultOutput) {
       resultOutput.value = payload.result;
     }
-    if (payload.treePoints) {
-      drawGpsHull(payload.treePoints);
+    if (payload.mapPoints) {
+      drawGpsHull(payload.mapPoints);
     }
     if (payload.visitPoints) {
       drawVisitPins(payload.visitPoints);
@@ -605,38 +607,54 @@ const fetchContextFiles = async () => {
   }
 };
 
-const fetchFarmPolygons = async () => {
-  if (!farmSelect) return;
-  try {
-    const data = await fetchJson("/farm_polygons", {}, { retries: 2, timeoutMs: 12000 });
-    const files = Array.isArray(data.files) ? data.files : [];
-    const selected = typeof data.selected === "string" ? data.selected : "";
-    const currentSelection = farmSelect.value?.trim() || "";
+// The configured site plugin decides whether there is a map to draw and which
+// layouts the operator can pick. Without a site the page is a plain planner.
+const showSite = (site) => {
+  const hasMap = Boolean(site && site.hasMap);
+  if (mapEl) mapEl.hidden = !hasMap;
+  document.body.classList.toggle("no-map", !hasMap);
+  if (siteRow) {
+    const options = site && Array.isArray(site.options) ? site.options : [];
+    siteRow.hidden = !options.length;
+  }
+  if (hasMap && !mapInstance) {
+    initLeafletMap();
+  }
+};
 
-    farmSelect.innerHTML = "";
+const fetchSite = async () => {
+  try {
+    const data = await fetchJson("/site", {}, { retries: 2, timeoutMs: 12000 });
+    showSite(data);
+    if (!siteSelect) return;
+    const options = Array.isArray(data.options) ? data.options : [];
+    const selected = typeof data.selected === "string" ? data.selected : "";
+    const currentSelection = siteSelect.value?.trim() || "";
+
+    siteSelect.innerHTML = "";
 
     const defaultOption = document.createElement("option");
     defaultOption.value = "";
     defaultOption.textContent = "Config default";
-    farmSelect.appendChild(defaultOption);
+    siteSelect.appendChild(defaultOption);
 
-    files.forEach((file) => {
+    options.forEach((file) => {
       const option = document.createElement("option");
       option.value = file;
       option.textContent = file;
-      farmSelect.appendChild(option);
+      siteSelect.appendChild(option);
     });
 
     const preferredSelection =
-      (currentSelection && files.includes(currentSelection) && currentSelection) ||
-      (selected && files.includes(selected) && selected) ||
+      (currentSelection && options.includes(currentSelection) && currentSelection) ||
+      (selected && options.includes(selected) && selected) ||
       "";
 
     if (preferredSelection) {
-      farmSelect.value = preferredSelection;
+      siteSelect.value = preferredSelection;
     }
   } catch (err) {
-    setStatus("Failed to load farm polygons");
+    setStatus("Failed to load site");
   }
 };
 
@@ -661,9 +679,9 @@ const getSelectedContext = () => {
     .filter(Boolean);
 };
 
-const getSelectedFarm = () => {
-  if (!farmSelect) return null;
-  const value = farmSelect.value?.trim();
+const getSelectedSiteOption = () => {
+  if (!siteSelect || (siteRow && siteRow.hidden)) return null;
+  const value = siteSelect.value?.trim();
   return value || null;
 };
 
@@ -747,6 +765,16 @@ const applyTargetMode = () => {
   if (tcpPortRow) tcpPortRow.hidden = !manual;
 };
 
+// The Target choice only exists when the server runs fleet discovery; without
+// it every mission goes to the manual host / port (network.tcp in the config).
+const showTargetChoice = (enabled) => {
+  if (targetModeRow) targetModeRow.hidden = !enabled;
+  if (!enabled && targetModeSelect && targetModeSelect.value !== "manual") {
+    targetModeSelect.value = "manual";
+    applyTargetMode();
+  }
+};
+
 const formatLastSeen = (seconds) => {
   if (seconds === null || seconds === undefined) return "never";
   if (seconds < 1) return "just now";
@@ -822,6 +850,7 @@ const fetchFleet = async () => {
   try {
     const data = await fetchJson("/robots", {}, { retries: 0, timeoutMs: 4000 });
     fleetEnabled = Boolean(data.enabled);
+    showTargetChoice(fleetEnabled);
     const robots = Array.isArray(data.robots) ? data.robots : [];
     fleetEligibleCount = robots.filter((r) => r.eligible).length;
     if (fleetCard) fleetCard.hidden = !fleetEnabled;
@@ -845,9 +874,16 @@ const renderDispatch = (fleet) => {
   (fleet.plans || []).forEach((plan) => {
     lines.push(`# ${plan.robotId}  (${plan.schema})`);
     lines.push(`# mission: ${plan.subMission}`);
-    if (plan.assignedAisles && plan.assignedAisles.length) {
-      lines.push(`# aisles: ${plan.assignedAisles.join(", ")}`);
-    }
+    // the site's share for this robot, e.g. the orchard's aisles and trees
+    Object.entries(plan.siteData || {}).forEach(([key, value]) => {
+      if (Array.isArray(value)) {
+        if (!value.length) return;
+        const shown = value.length > 12 ? `${value.slice(0, 12).join(", ")}, ... (${value.length})` : value.join(", ");
+        lines.push(`# ${key}: ${shown}`);
+      } else if (value !== null && value !== undefined && value !== "") {
+        lines.push(`# ${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`);
+      }
+    });
     lines.push(plan.xml.trim());
     lines.push("");
   });
@@ -1010,9 +1046,9 @@ const sendRequest = async ({ audioBlob, audioFilename = "audio.webm", includeTex
     payload.contextFiles = selectedContext;
   }
 
-  const selectedFarm = getSelectedFarm();
-  if (selectedFarm) {
-    payload.farmPolygonFile = selectedFarm;
+  const selectedSiteOption = getSelectedSiteOption();
+  if (selectedSiteOption) {
+    payload.siteOption = selectedSiteOption;
   }
 
   // In fleet mode the schemas come from the robots that answered. Only the
@@ -1092,8 +1128,8 @@ const sendRequest = async ({ audioBlob, audioFilename = "audio.webm", includeTex
             populateSavedMissions();
             selectSavedMissions([message.mission.id]);
           }
-          if (message.treePoints) {
-            drawGpsHull(message.treePoints);
+          if (message.mapPoints) {
+            drawGpsHull(message.mapPoints);
           }
           if (message.visitPoints) {
             drawVisitPins(message.visitPoints);
@@ -1167,7 +1203,7 @@ if (settingsBtn) {
     if (opening) {
       fetchSchemas();
       fetchContextFiles();
-      fetchFarmPolygons();
+      fetchSite();
       fetchTcpDefaults();
     }
   });
@@ -1275,10 +1311,9 @@ if (targetModeSelect) {
 applyTargetMode();
 fetchSchemas();
 fetchContextFiles();
-fetchFarmPolygons();
+fetchSite();
 fetchTcpDefaults();
 startFleetPolling();
-initLeafletMap();
 window.addEventListener("resize", scheduleFitToLastBounds);
 hydrateSavedMissionsFromServer();
 populateSavedMissions();

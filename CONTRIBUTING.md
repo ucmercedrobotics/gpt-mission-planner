@@ -1,6 +1,6 @@
 # Contributing to GPT Mission Planner
 
-Thank you for your interest in the planner. This file tells you how to get help, how to report a problem, and how to send a change.
+How to get help, report a problem, and send a change.
 
 ## Get help
 
@@ -23,7 +23,7 @@ Open a [GitHub issue](https://github.com/ucmercedrobotics/gpt-mission-planner/is
 ## Request a feature or a new robot
 
 - For a new feature, open an issue with the **Feature request** template, and describe the use case first. Then we can agree on the approach before you write code.
-- The action-primitive schemas (XSD) for each robot are in a separate repository, [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas), which this repository includes as the `schemas/` submodule. Send a new or changed robot schema to that repository.
+- The action-primitive schemas (XSD) for each robot are in a separate repository, [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas), which this repository includes as the `src/gpt_mission_planner/schemas/` submodule. Send a new or changed robot schema to that repository.
 
 ## Set up a development environment
 
@@ -42,7 +42,15 @@ make build-image        # includes SPIN and Spot for formal verification
 make bash
 ```
 
-The container mounts `src/`, `scripts/`, `examples/` and `test/` from your clone and installs the package in editable mode, so you can edit files on the host and run them in the container. Outside Docker, `pip install -e ".[dev]"` sets up the same environment (without SPIN and Spot).
+The container mounts `src/`, `scripts/`, `examples/`, `test/` and `logs/` from your clone and installs the package in editable mode, so you can edit files on the host and run them in the container. Outside Docker, `pip install -e ".[dev]"` sets up the same environment (without SPIN and Spot).
+
+## Code layout
+
+The web server ([server.py](src/gpt_mission_planner/server.py)) and the CLI
+([cli.py](src/gpt_mission_planner/cli.py)) both call the `MissionPlanner` core in
+[mission_planner.py](src/gpt_mission_planner/mission_planner.py). Site-specific logic lives in
+[sites/](src/gpt_mission_planner/sites/) (plugin interface and orchard plugin); fleet discovery
+and allocation in [fleet/](src/gpt_mission_planner/fleet/).
 
 ## Run the tests
 
@@ -73,7 +81,7 @@ pre-commit run --all-files
    - `docs/robot_contract.md` and `scripts/mock_robot.py` together for changes to the robot-side contract (registration, heartbeats, TCP format or acknowledgement).
 5. Make sure that the pre-commit hooks and the tests pass.
 
-A maintainer reviews each pull request. The maintainers review issues and pull requests as their time permits.
+A maintainer reviews each pull request.
 
 ## Maintainers
 

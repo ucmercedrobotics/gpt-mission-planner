@@ -16,34 +16,31 @@ from gpt_mission_planner.fleet.models import DispatchOutcome, DispatchResult, Ro
 from gpt_mission_planner.fleet.registry import RobotRecord
 
 
-def scoped_tree_points(
-    tree_points: Optional[dict[str, Any]],
+def scoped_payload(
+    site_payload: Optional[dict[str, Any]],
     mission_id: str,
     plan: RobotPlan,
     all_plans: list[RobotPlan],
 ) -> Optional[dict[str, Any]]:
-    """Attach this robot's share to the tree payload.
+    """Frame 2 for one robot of a fleet mission: the site payload plus its share.
 
-    The full orchard map still goes to every robot -- it needs the geometry
-    either way -- but `mission` names what this robot owns and, advisorily,
-    what the others own so it can stay out of their aisles. Purely additive, so
-    a receiver that ignores the key behaves exactly as before.
+    The whole site still goes to every robot -- it needs the geometry either
+    way -- but `mission` names what this robot owns (its `site_data`, such as
+    the orchard's aisles and trees) and, advisorily, what the others own so it
+    can keep out of their way. Purely additive, so a receiver that ignores the
+    key behaves exactly as before. Nothing is sent when there is neither a
+    site payload nor any site data.
     """
-    if tree_points is None:
+    if site_payload is None and not plan.assignment.site_data:
         return None
 
-    payload = copy.deepcopy(tree_points)
+    payload = copy.deepcopy(site_payload) if site_payload is not None else {}
     payload["mission"] = {
         "mission_id": mission_id,
         "robot_id": plan.robot_id,
-        "assigned_tree_indices": list(plan.assignment.assigned_tree_indices),
-        "assigned_aisles": list(plan.assignment.assigned_aisles),
+        **copy.deepcopy(plan.assignment.site_data),
         "fleet": [
-            {
-                "robot_id": other.robot_id,
-                "assigned_aisles": list(other.assignment.assigned_aisles),
-                "assigned_tree_indices": list(other.assignment.assigned_tree_indices),
-            }
+            {"robot_id": other.robot_id, **copy.deepcopy(other.assignment.site_data)}
             for other in all_plans
             if other.robot_id != plan.robot_id
         ],
@@ -67,7 +64,7 @@ class FleetDispatcher:
         robot: RobotRecord,
         xml_path: str,
         mission_id: str,
-        tree_points: Optional[dict[str, Any]] = None,
+        site_payload: Optional[dict[str, Any]] = None,
     ) -> DispatchResult:
         host = robot.host or "127.0.0.1"
         nic = NetworkInterface(
@@ -79,7 +76,7 @@ class FleetDispatcher:
         )
         try:
             nic.init_socket()
-            nic.send_file(xml_path, tree_points)
+            nic.send_file(xml_path, site_payload)
             ack = nic.recv_ack()
         except OSError as exc:
             self.logger.error(
@@ -149,7 +146,7 @@ class FleetDispatcher:
         plans: list[RobotPlan],
         robots_by_id: dict[str, RobotRecord],
         mission_id: str,
-        tree_points: Optional[dict[str, Any]] = None,
+        site_payload: Optional[dict[str, Any]] = None,
     ) -> list[DispatchResult]:
         results: list[DispatchResult] = []
         for plan in plans:
@@ -166,6 +163,6 @@ class FleetDispatcher:
                     )
                 )
                 continue
-            payload = scoped_tree_points(tree_points, mission_id, plan, plans)
+            payload = scoped_payload(site_payload, mission_id, plan, plans)
             results.append(self.dispatch_one(robot, plan.xml_path, mission_id, payload))
         return results

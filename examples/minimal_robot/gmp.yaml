@@ -1,4 +1,4 @@
-# The default config (localhost.yaml) with only the three `mission` keys below
+# The default config (default.yaml) with only the two `mission` keys below
 # changed. See docs/adding_a_robot.md.
 logging:
   level: DEBUG
@@ -39,12 +39,11 @@ llm:
 
 mission:
   log_directory: "logs/missions"
-  # the three keys that point the planner at your robot
+  # the keys that point the planner at your robot (and no `site`: see docs/adding_a_site.md)
   schema_paths:
     - "schemas/minimal_robot.xsd"
   context_files:
     - "context/minimal_robot.txt"
-  farm: {}
 
 network:
   tcp:
@@ -52,7 +51,7 @@ network:
     port: 12346
 
 fleet:
-  enabled: true
+  enabled: false
   discovery:
     host: "0.0.0.0"
     port: 8003

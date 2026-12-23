@@ -26,6 +26,11 @@ missions going to your executor:
 
     python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346 --no-listen
 
+Without fleet discovery (fleet.enabled: false), --no-register makes it a
+mission receiver only, for the planner's network.tcp address:
+
+    python3 scripts/mock_robot.py --bt-port 12346 --no-register --print-xml
+
 Note the direction of the mission channel: the planner is the TCP *client* and
 connects out to this port. The robot is always the listener.
 """
@@ -163,6 +168,13 @@ def read_frame(sock: socket.socket) -> bytes | None:
     return recv_exactly(sock, length)
 
 
+def _short(value):
+    """Long lists (e.g. tree indices) as their first and last items and a count."""
+    if isinstance(value, list) and len(value) > 8:
+        return f"[{value[0]}..{value[-1]}] ({len(value)} items)"
+    return value
+
+
 def send_frame(sock: socket.socket, payload: dict) -> None:
     body = json.dumps(payload).encode("utf-8")
     sock.sendall(struct.pack("!I", len(body)) + body)
@@ -178,7 +190,7 @@ class MissionHandler(socketserver.BaseRequestHandler):
         logger.info("Mission connection from %s:%s", peer[0], peer[1])
 
         mission_xml = None
-        tree_points = None
+        site_payload = None
         try:
             raw_xml = read_frame(sock)
             if raw_xml is None:
@@ -189,17 +201,17 @@ class MissionHandler(socketserver.BaseRequestHandler):
 
             raw_json = read_frame(sock)
             if raw_json is not None:
-                tree_points = json.loads(raw_json.decode("utf-8"))
+                site_payload = json.loads(raw_json.decode("utf-8"))
                 logger.info(
-                    "Frame 2: %d bytes, %d trees",
+                    "Frame 2: %d bytes, keys: %s",
                     len(raw_json),
-                    len(tree_points.get("trees", [])),
+                    ", ".join(sorted(site_payload)) or "(none)",
                 )
         except (OSError, ValueError, struct.error) as exc:
             logger.error("Failed reading mission: %s", exc)
             return
 
-        mission = (tree_points or {}).get("mission") or {}
+        mission = (site_payload or {}).get("mission") or {}
         mission_id = mission.get("mission_id")
 
         logger.info("--- mission %s ---", mission_id or "(no id)")
@@ -210,20 +222,15 @@ class MissionHandler(socketserver.BaseRequestHandler):
             logger.info("  ltl macros:\n%s", mission.get("ltl_macros"))
             logger.info("  ltl:        %s", mission.get("ltl"))
         elif mission:
+            # fleet send: this robot's share of the site (the site plugin's
+            # site_data, e.g. the orchard's assigned_aisles and assigned_tree_indices)
             logger.info("  for robot:  %s", mission.get("robot_id"))
-            logger.info("  aisles:     %s", mission.get("assigned_aisles"))
-            trees = mission.get("assigned_tree_indices") or []
-            logger.info(
-                "  trees:      %d assigned%s",
-                len(trees),
-                f" ({trees[0]}..{trees[-1]})" if trees else "",
-            )
+            for key, value in mission.items():
+                if key not in ("mission_id", "robot_id", "fleet"):
+                    logger.info("  %s: %s", key, _short(value))
             for other in mission.get("fleet", []):
-                logger.info(
-                    "  also out:   %s on aisles %s",
-                    other.get("robot_id"),
-                    other.get("assigned_aisles"),
-                )
+                share = {k: _short(v) for k, v in other.items() if k != "robot_id"}
+                logger.info("  also out:   %s %s", other.get("robot_id"), share or "")
         else:
             logger.info("  (no mission metadata -- single-robot send)")
         if self.args.print_xml and mission_xml:
@@ -316,6 +323,12 @@ def main() -> int:
         "there and you only want registration and heartbeats.",
     )
     parser.add_argument(
+        "--no-register",
+        action="store_true",
+        help="Do not register or send heartbeats: only receive missions. Use with "
+        "a planner that runs without fleet discovery (fleet.enabled: false).",
+    )
+    parser.add_argument(
         "--token", default=None, help="X-Fleet-Token, if the planner requires one"
     )
     parser.add_argument("--verbose", "-v", action="store_true")
@@ -355,16 +368,21 @@ def main() -> int:
             "Behavior tree receiver listening on %s:%d", args.bind, args.bt_port
         )
 
-    try:
-        register(args)
-    except Exception as exc:
-        logger.error("Registration failed against %s: %s", args.planner, exc)
-        logger.error("Is the planner running with fleet.enabled: true?")
-        if server is not None:
-            server.shutdown()
-        return 1
-
-    threading.Thread(target=heartbeat_loop, args=(args,), daemon=True).start()
+    if args.no_register:
+        logger.info("Not registering (--no-register): receiving missions only.")
+    else:
+        try:
+            register(args)
+        except Exception as exc:
+            logger.error("Registration failed against %s: %s", args.planner, exc)
+            logger.error(
+                "Is the planner running with fleet.enabled: true? Without fleet "
+                "discovery, run with --no-register."
+            )
+            if server is not None:
+                server.shutdown()
+            return 1
+        threading.Thread(target=heartbeat_loop, args=(args,), daemon=True).start()
 
     def _stop(_signum, _frame):
         SHUTDOWN.set()
@@ -372,16 +390,17 @@ def main() -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    logger.info("Running. Ctrl-C to deregister and exit.")
+    logger.info("Running. Ctrl-C to exit.")
     SHUTDOWN.wait()
 
     logger.info("Shutting down...")
-    try:
-        delete(f"{args.planner}/robots/{args.robot_id}", args.token)
-        logger.info("Deregistered.")
-    except Exception as exc:
-        # Not fatal: the planner's TTL will drop us within heartbeat_ttl_s.
-        logger.warning("Deregistration failed (TTL will handle it): %s", exc)
+    if not args.no_register:
+        try:
+            delete(f"{args.planner}/robots/{args.robot_id}", args.token)
+            logger.info("Deregistered.")
+        except Exception as exc:
+            # Not fatal: the planner's TTL will drop us within heartbeat_ttl_s.
+            logger.warning("Deregistration failed (TTL will handle it): %s", exc)
     if server is not None:
         server.shutdown()
     return 0

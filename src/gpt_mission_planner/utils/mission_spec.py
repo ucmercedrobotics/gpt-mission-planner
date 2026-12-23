@@ -54,12 +54,14 @@ def read_mission_spec(pml_path: Path) -> tuple[str, str] | None:
     return None
 
 
-def frame2_payload(tree_points: Any, mission: dict[str, Any] | None) -> Any:
-    """Frame 2: the orchard map, plus the goal spec under `mission` when there is one.
+def frame2_payload(
+    site_payload: dict[str, Any] | None, mission: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Frame 2: the site's payload, plus the goal spec under `mission` when there is one.
 
-    Without an orchard, frame 2 is still sent when there is a spec, with an
-    empty tree list. Never mutates `tree_points`, which is also saved to disk.
+    Without a site, frame 2 is still sent when there is a spec, as
+    `{"mission": ...}`. Never mutates `site_payload`, which is also saved to disk.
     """
     if mission is None:
-        return tree_points
-    return {**(tree_points or {"trees": []}), "mission": mission}
+        return site_payload
+    return {**(site_payload or {}), "mission": mission}

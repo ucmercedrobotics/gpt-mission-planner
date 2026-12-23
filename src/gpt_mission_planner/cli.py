@@ -21,7 +21,7 @@ from gpt_mission_planner.mission_planner import (
     MissionPlannerConfig,
     ModelRoutingConfig,
 )
-from gpt_mission_planner.orchards.tree_placement_generator import TreePlacementGenerator
+from gpt_mission_planner.sites import load_site
 from gpt_mission_planner.llm_setup import require_model_credentials
 from gpt_mission_planner.network_interface import NetworkInterface
 from gpt_mission_planner.fleet.config import (
@@ -104,45 +104,10 @@ def run(config: str | None):
         logging_level = str(config_yaml["logging"]["level"])
         logger: logging.Logger = setup_logging(logging_level)
 
-        farm_polygon = None
-        farm_cfg = mission_cfg.get("farm", {})
-        farm_polygon_file = farm_cfg.get("polygon_file")
-        if farm_polygon_file:
-            polygon_path = resolve_config_candidate(farm_polygon_file)
-            try:
-                with open(polygon_path, "r") as polygon_handle:
-                    farm_polygon = yaml.safe_load(polygon_handle)
-                if not isinstance(farm_polygon, dict):
-                    logger.warning(
-                        "Farm polygon file did not contain a mapping: %s",
-                        polygon_path,
-                    )
-                    farm_polygon = None
-            except FileNotFoundError:
-                logger.warning("Farm polygon file not found: %s", polygon_path)
-            except yaml.YAMLError as exc:
-                logger.warning("Improper farm polygon YAML: %s", exc)
-
-        if farm_polygon is None:
-            farm_polygon = farm_cfg.get("polygon")
-
-        if farm_polygon:
-            tpg = TreePlacementGenerator(
-                farm_polygon["points"],
-                farm_polygon["dimensions"],
-                perimeter_margin_m=farm_polygon.get("perimeter_margin_m", 5.0),
-                traversal_axis=farm_polygon.get("traversal_axis", "row"),
-            )
-            context_vars = {
-                "farm_polygon": farm_polygon,
-            }
-            logger.debug("Farm polygon points defined are: %s", tpg.polygon_coords)
-            logger.debug("Farm dimensions defined are: %s", tpg.dimensions)
-        else:
-            tpg = None
-            logger.warning(
-                "No farm polygon found. Assuming we're not dealing with an orchard grid..."
-            )
+        try:
+            site = load_site(mission_cfg, config_path, logger)
+        except RuntimeError as exc:
+            raise click.ClickException(f"{exc}\n(config: {config_path})")
 
         if ltl and not spin_path:
             ltl = False
@@ -169,7 +134,7 @@ def run(config: str | None):
         mp: MissionPlanner = MissionPlanner(
             planner_config,
             context_files,
-            tpg,
+            site,
             logger,
             context_vars,
         )
@@ -215,12 +180,11 @@ def run(config: str | None):
             )
             continue
 
-        # Send XML, plus tree points and the goal spec if available
-        tree_points = mp.tree_points or None
+        # Send XML, plus the site payload and the goal spec if available
         # same id format as the web app
         mission_id = f"{int(time.time())}_{uuid.uuid4().hex[:8]}"
         mission = planner_mission_payload(mp, mission_id)
-        payload = frame2_payload(tree_points, mission)
+        payload = frame2_payload(mp.site_payload(), mission)
         if robot is not None:
             # the dispatcher logs the outcome
             dispatcher.dispatch_one(robot, file_xml_out, mission_id, payload)
@@ -267,9 +231,8 @@ def _run_fleet_mission(mp, robots, registry, dispatcher, mp_input, logger) -> No
     for robot_id, error in result.failures.items():
         logger.error("No plan for %s: %s", robot_id, error)
 
-    tree_points = mp.tree_points if getattr(mp, "tree_points", None) else None
     results = dispatcher.dispatch(
-        result.plans, {r.robot_id: r for r in robots}, mission_id, tree_points
+        result.plans, {r.robot_id: r for r in robots}, mission_id, mp.site_payload()
     )
     for outcome in results:
         logger.info(

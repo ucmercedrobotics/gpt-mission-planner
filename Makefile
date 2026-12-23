@@ -2,7 +2,8 @@
 
 IMAGE := ghcr.io/ucmercedrobotics/gpt-mission-planner
 WORKSPACE := gpt-mission-planner
-# empty: $GMP_CONFIG, else ./gmp.yaml, else the packaged default config
+# empty: $GMP_CONFIG, else ./gmp.yaml, else the packaged default config.
+# A bare name (CONFIG=orchard.yaml) is one of the packaged configs.
 CONFIG ?=
 WEB_PORT ?= 8002
 FLEET_PORT ?= 8003
@@ -82,6 +83,7 @@ prod:
 		--env-file .env \
 		-p ${WEB_PORT}:8002 \
 		-p ${FLEET_PORT}:8003 \
+		$(if $(CONFIG),-e GMP_CONFIG=$(CONFIG)) \
 		${IMAGE}:latest
 	@# wait for the planner, or show why it refused to start (e.g. a missing key)
 	@for i in $$(seq 1 60); do \

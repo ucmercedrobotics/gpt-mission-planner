@@ -7,7 +7,7 @@ from typing import Optional, Any
 # Without these a robot that is powered on but wedged blocks the planner
 # forever: connect() and sendall() have no timeout by default.
 DEFAULT_TIMEOUT_S: float = 5.0
-# Read side gets longer -- the robot may be parsing a large tree payload before
+# Read side gets longer -- the robot may be parsing a large site payload before
 # it can answer.
 DEFAULT_ACK_TIMEOUT_S: float = 10.0
 # A sane ceiling on the ack frame so a confused peer cannot make us allocate.
@@ -66,29 +66,25 @@ class NetworkInterface:
         self._send_length_prefixed_data(xml_data)
         self.logger.debug(f"XML file sent successfully ({len(xml_data)} bytes).")
 
-    def send_tree_points(self, tree_points: dict[str, Any]) -> None:
-        """Send tree-point payload as JSON with length prefix."""
-        json_data = json.dumps(tree_points).encode("utf-8")
+    def send_site_payload(self, site_payload: dict[str, Any]) -> None:
+        """Send the site's JSON payload (frame 2) with a length prefix."""
+        json_data = json.dumps(site_payload).encode("utf-8")
         self._send_length_prefixed_data(json_data)
-        tree_count = len(tree_points.get("trees", []))
-
-        self.logger.debug(
-            f"Tree points sent successfully ({tree_count} trees, {len(json_data)} bytes)."
-        )
+        self.logger.debug(f"Site payload sent successfully ({len(json_data)} bytes).")
 
     def send_file(
-        self, file_path: str, tree_points: Optional[dict[str, Any]] = None
+        self, file_path: str, site_payload: Optional[dict[str, Any]] = None
     ) -> None:
-        """Send XML file and optionally tree points, both with length prefixes."""
+        """Send the XML file and, if given, the site payload, both length-prefixed."""
         self.send_xml_file(file_path)
-        if tree_points is not None:
-            self.send_tree_points(tree_points)
+        if site_payload is not None:
+            self.send_site_payload(site_payload)
 
     def finish_sending(self) -> None:
         """Half-close the write side once every frame is out.
 
         This is what lets the robot know the payload is complete. The receiver
-        has always detected "no tree-points frame" by reading EOF, and it still
+        has always detected "no frame 2" by reading EOF, and it still
         can: shutting down only our write direction gives it that EOF while
         leaving the read direction open so it can still send the ack back. If
         we simply kept the socket open waiting for the ack, a receiver reading

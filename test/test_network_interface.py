@@ -131,7 +131,7 @@ def test_send_xml_only(test_server, logger, sample_xml_file):
     nic.init_socket()
 
     # Send only XML (no tree points)
-    nic.send_file(sample_xml_file, tree_points=None)
+    nic.send_file(sample_xml_file, site_payload=None)
     nic.close_socket()
 
     # Give server time to receive
@@ -177,7 +177,7 @@ def test_send_xml_and_compact_tree_payload(test_server, logger, sample_xml_file)
 
     nic = NetworkInterface(logger, test_server.host, test_server.port)
     nic.init_socket()
-    nic.send_file(sample_xml_file, tree_points=compact_payload)
+    nic.send_file(sample_xml_file, site_payload=compact_payload)
     nic.close_socket()
 
     import time
@@ -204,7 +204,7 @@ def test_length_prefix_correctness(test_server, logger, sample_xml_file):
         expected_xml = f.read()
 
     # Send XML
-    nic.send_file(sample_xml_file, tree_points=None)
+    nic.send_file(sample_xml_file, site_payload=None)
     nic.close_socket()
 
     # Give server time to receive
@@ -231,7 +231,7 @@ def test_ack_accepted(logger, sample_xml_file):
     try:
         nic = NetworkInterface(logger, server.host, server.port)
         nic.init_socket()
-        nic.send_file(sample_xml_file, tree_points=None)
+        nic.send_file(sample_xml_file, site_payload=None)
         ack = nic.recv_ack()
         nic.close_socket()
     finally:
@@ -254,7 +254,7 @@ def test_ack_rejected(logger, sample_xml_file):
     try:
         nic = NetworkInterface(logger, server.host, server.port)
         nic.init_socket()
-        nic.send_file(sample_xml_file, tree_points=None)
+        nic.send_file(sample_xml_file, site_payload=None)
         ack = nic.recv_ack()
         nic.close_socket()
     finally:
@@ -273,7 +273,7 @@ def test_missing_ack_is_not_an_error(test_server, logger, sample_xml_file):
     """
     nic = NetworkInterface(logger, test_server.host, test_server.port)
     nic.init_socket()
-    nic.send_file(sample_xml_file, tree_points=None)
+    nic.send_file(sample_xml_file, site_payload=None)
     ack = nic.recv_ack()
     nic.close_socket()
 
@@ -281,8 +281,8 @@ def test_missing_ack_is_not_an_error(test_server, logger, sample_xml_file):
     assert len(test_server.received_messages) == 1
 
 
-def test_ack_with_tree_points(logger, sample_xml_file):
-    """Both frames arrive before the ack when tree points are included."""
+def test_ack_with_site_payload(logger, sample_xml_file):
+    """Both frames arrive before the ack when a site payload is included."""
     payload = {
         "traversal_axis": "column",
         "trees": [{"tree_index": 1, "row": 1, "col": 1, "lat": 37.1, "lon": -120.6}],
@@ -299,7 +299,7 @@ def test_ack_with_tree_points(logger, sample_xml_file):
     try:
         nic = NetworkInterface(logger, server.host, server.port)
         nic.init_socket()
-        nic.send_file(sample_xml_file, tree_points=payload)
+        nic.send_file(sample_xml_file, site_payload=payload)
         ack = nic.recv_ack()
         nic.close_socket()
     finally:

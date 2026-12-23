@@ -8,7 +8,7 @@ gmp serve --config <file>.yaml    # web app
 ```
 
 Without `--config`, the planner uses the `GMP_CONFIG` environment variable, then `gmp.yaml` in the
-working directory, then `localhost.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
+working directory, then `default.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
 
 Relative paths in a config are resolved against the working directory first, then against the
 config file's folder, then against the installed package (so `resources/...` names a context file
@@ -17,9 +17,10 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 
 | File | Purpose |
 | --- | --- |
-| `localhost.yaml` | Default config for local development and the web app. |
+| `default.yaml` | Default config: one robot (`amiga_btcpp`), no site, no fleet discovery. |
+| `orchard.yaml` | The default with the orchard site and fleet discovery on ([docs/orchard.md](../../../docs/orchard.md)). |
 | `kinova.yaml` | Kinova manipulator only. |
-| `farm_polygons/` | Orchard layouts referenced by `mission.farm.polygon_file`. |
+| `farm_polygons/` | Orchard layouts for the orchard site plugin (`mission.site.polygon_file`). |
 
 ## `logging`
 
@@ -46,7 +47,7 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 | Key | Type | Description |
 | --- | --- | --- |
 | `max_tokens` | int | Maximum tokens in each LLM response. |
-| `reasoning_effort` | string | Reasoning effort sent to every model (`none`, `low`, `medium`, `high`). Defaults to `high`. Temperature is never sent. |
+| `reasoning_effort` | string | Reasoning effort sent to every model (`none`, `low`, `medium`, `high`). `default.yaml`: `medium`; `high` if omitted. Temperature is never sent. |
 | `system_prompt` | string | System prompt for mission generation: the name of a prompt in [system_prompts/](../system_prompts/), or the path of a `.j2` file, such as a paper prompt in [experiments/system_prompts/](../../../experiments/system_prompts/). Defaults to `default`. |
 
 ### `planner.validation`
@@ -54,7 +55,7 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 | Key | Type | Description |
 | --- | --- | --- |
 | `lint_xml` | bool | Validate the generated mission XML against the schemas in `mission.schema_paths`. The web app can override this per request. |
-| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with SPOT and Spin. Requires `spin_path` and BT.CPP schemas: the actions that SPIN models are read from each schema's `<xs:group name="ActionGroup">`. The Docker image includes SPIN and Spot. |
+| `ltl_enabled` | bool | Turn on formal verification: generate an LTL spec for each mission and check it with Spot and SPIN. Requires `spin_path` and BT.CPP schemas: the actions that SPIN models are read from each schema's `<xs:group name="ActionGroup">`. The Docker image includes SPIN and Spot. |
 
 ### `planner.formal_verification`
 
@@ -69,7 +70,7 @@ Only used when `planner.validation.ltl_enabled` is `true`.
 ## `llm`
 
 Model names use [LiteLLM](https://docs.litellm.ai/docs/providers) format, e.g.
-`openai/gpt-5.2`, `claude-sonnet-4-20250514`, `hosted_vllm/openai/gpt-oss-120b`.
+`openai/gpt-6.2-sol`, `anthropic/claude-opus-5-5`, `hosted_vllm/openai/gpt-oss-120b`.
 
 ### `llm.routing`
 
@@ -102,10 +103,27 @@ Each mode's endpoint is shared by all three models (XML, LTL, arbiter) in that m
 | `log_directory` | path | Where generated XML, LTL, Promela and payloads are written. Created if missing. |
 | `schema_paths` | list[path] | XSD schemas the generated XML must match. In fleet mode, the web app uses the schemas of the selected robots instead. |
 | `context_files` | list[path] | Prompt and context files (text, GeoJSON, etc.) added to the system prompt. `.j2` files are rendered as Jinja templates. The web app preselects these and lets you change them. |
-| `farm.polygon_file` | path | Orchard layout from `farm_polygons/`. Omit it for non-orchard environments. |
-| `farm.polygon` | mapping | Inline orchard layout, used if `polygon_file` is missing or unreadable. Same format as a polygon file. |
+| `site` | mapping | The site plugin: what the planner knows about where the robots work. Omit it to plan from the schemas and context files alone. See below. |
+| `site.type` | string | Which plugin: `orchard` (built in), or the name of an installed plugin ([docs/adding_a_site.md](../../../docs/adding_a_site.md)). An unknown type stops the planner. Its other keys are the plugin's own. |
 
-### Farm polygon files
+`mission.farm` (before site plugins) is still read, as `site` with `type: orchard`, and logs a
+deprecation warning.
+
+### The orchard site (`type: orchard`)
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `site.polygon_file` | path | Orchard layout from `farm_polygons/`. The web app offers the other files there as **Site layout**. |
+| `site.polygon` | mapping | Inline orchard layout, used if `polygon_file` is missing or unreadable. Same format as a polygon file. |
+
+If neither layout can be read, the planner logs a warning and runs without a site.
+
+The orchard adds its own context file to the prompt, the farm layout and driving rules in
+[sites/orchard/orchard_context.j2](../sites/orchard/orchard_context.j2), so do not list it in
+`context_files`. Other `.j2` context files get the variables `farm_polygon` and `tree_points`;
+`sites/orchard/orchard_raw_gps.j2` uses them to list every tree's GPS position.
+
+#### Farm polygon files
 
 ```yaml
 points:               # corners, clockwise from the north-west corner
@@ -128,6 +146,9 @@ In any other order the web app can't draw the trees in the right places.
 | `tcp.port` | int | Port for `tcp.host`. |
 
 ## `fleet`
+
+Default = value used when the key is omitted. `default.yaml` sets `allocation.min_battery_pct: 0.2`
+and `allocation.max_robots_per_mission: 4`.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

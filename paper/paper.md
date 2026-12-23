@@ -75,14 +75,14 @@ The design, inspired by the IEEE Standard for Robot Task Representation [@noauth
 
 # Software design
 
-GPTMissionPlanner is a Python package, installed with `pip` from a PEP 621 `pyproject.toml`, and a Docker image that includes every dependency, so any host can run it despite the ROS 2 dependence on the operating system.
-A FastAPI [@Ramirez_FastAPI] server provides the browser-based operator interface, a second HTTP service lets robots register, and a TCP link delivers each mission to a ROS 2 receiver on the robot, which loads the tree into BT.CPP and executes it; our companion robot-side system [@zuzuarregui2026tfr] is one such receiver.
+GPTMissionPlanner is a Python package, installed with `pip`, and a Docker image with every dependency, so it runs on any host despite the ROS 2 dependence on the operating system.
+A FastAPI [@Ramirez_FastAPI] server provides the browser-based operator interface, a second HTTP service lets robots register, and a TCP link delivers each mission to a ROS 2 receiver on the robot, which loads the tree into BT.CPP and executes it, such as our companion robot-side system [@zuzuarregui2026tfr].
 A Python core (`MissionPlanner`) holds the planning pipeline, and both the web server and the command-line interface call it.
-The planner has four layers: interface (web server and Whisper speech-to-text [@radford2023whisper; @fasterwhisper]), context (Jinja2 [@jinja2] prompt templates with the robot schema and site description), planning (LLM agent, schema check, optional verification), and fleet and delivery (robot registry and network module).
-\autoref{fig:architecture} shows how data flows through these layers for a single robot; \autoref{fig:loop} shows the schema check and verification, and the robot registry is described under fleet operation below.
-Pytest tests cover XML validation, the Promela model and SPIN verification, the fleet registry and allocator, the network interface, and an example robot.
+The planner has four layers: interface (web server and Whisper speech-to-text [@radford2023whisper; @fasterwhisper]), context (Jinja2 [@jinja2] prompt templates with the robot schema and the site description from a site plugin), planning (LLM agent, schema check, optional verification), and fleet and delivery (robot registry and network module).
+\autoref{fig:architecture} shows the data flow for a single robot, and \autoref{fig:loop} the schema check and verification.
+Pytest tests cover XML validation, the Promela model and SPIN verification, the fleet registry and allocator, the site plugins, the network interface, and an example robot.
 
-![Data flow for a single robot: (1) web server; (2) Whisper speech-to-text; (3) context module; (4) LLM agent that produces (5) an XML plan; (6) orchard management, which produces the mission view for the client display (8) and (7) the estimated farm layout, sent to the robot with the plan; (9) network module for HTTP and TCP messages to users and robots.\label{fig:architecture}](figures/architecture.png){ width=100% }
+![Data flow for a single robot: (1) web server; (2) Whisper speech-to-text; (3) context module; (4) LLM agent that produces (5) an XML plan; (6) the site plugin, here the orchard, which produces the mission view for the client display (8) and (7) the estimated farm layout, sent to the robot with the plan; (9) network module for HTTP and TCP messages to users and robots.\label{fig:architecture}](figures/architecture.png){ width=100% }
 
 *The schema is the robot interface.*
 The XML schema definition (XSD) of a robot lists its action primitives, constrains the LLM output to missions that BT.CPP can load, and documents the robot interface.
@@ -93,21 +93,21 @@ The schemas for our robots (a Bonsai Robotics Amiga and a Kinova Gen3) are in a 
 *Formal verification is optional.*
 When enabled, a second LLM agent writes a linear temporal logic (LTL) formula for the request, the SPIN model checker [@SPINBook] checks a Promela model of the mission against it, Spot [@duretlutz2022spot] translates the formula into an automaton and generates example runs from it, and an arbiter LLM checks that these runs agree with the request.
 This step implements the method of @zuzuarregui2025asyouwish.
-The Promela model is built from the actions in the robot's schema, and a mission node that the model cannot represent fails verification and returns to the LLM instead of being left out of the model.
+The Promela model is built from the actions in the robot's schema; a mission node it cannot represent fails verification instead of being left out.
 The model assumes that actions succeed, so it checks the logic of the plan, not its behavior when an action fails.
-SPIN and Spot are built into the image, and one configuration setting (`ltl_enabled`) turns verification on or off, since it is needed only in secure or safety-critical settings.
+SPIN and Spot are in the image, and one setting (`ltl_enabled`) turns verification on, since only safety-critical settings need it.
 
 ![The planning loop. Every failure returns to the agent that caused it, up to a configurable number of retries.\label{fig:loop}](figures/planning_loop.png){ width=100% }
 
-*Site context is condensed before it reaches the LLM.*
-Raw GPS data for an orchard is too large for the LLM context window.
-The operator supplies a GPS polygon of the site, and the planner derives working areas, row orientations, perimeter margins, and tree placement from it.
-Only this condensed context goes into the prompt.
-The orchard module is optional; our manipulator deployment does not use it.
+*Site knowledge is a plugin.*
+The core knows robots only through their schemas and assumes nothing about the site.
+A site plugin, registered through a Python entry point and selected in the configuration, supplies the site layout and rules for the prompt, the data sent to the robot with each mission, the rules for dividing a fleet mission, and the operator's map.
+Without one, the planner plans from the schema and plain-text context alone, as in the example robot and our manipulator deployment.
+The orchard plugin, used in our mobile-robot deployments, condenses the site, because raw GPS data for an orchard is too large for the context window: from the operator's GPS polygon it derives tree placement, rows, aisles, and perimeter margins, and it gives each robot of a fleet whole aisles.
 
 *The model is a configuration choice.*
 All LLM calls go through LiteLLM [@litellm], so one configuration file selects a cloud model, a local model behind an OpenAI-compatible endpoint (for example, vLLM [@kwon2023vllm]), or an automatic mode that falls back to the local model without internet access.
-The default configuration uses OpenAI and Anthropic models, but no provider is required: users supply their own key for any provider that LiteLLM supports, and the planner checks at startup that every configured model has one.
+The default configuration uses OpenAI and Anthropic models, but any provider that LiteLLM supports works with the user's own key; the planner checks at startup that every configured model has one.
 With a local LLM and in-container transcription, the planner needs no internet connection.
 
 *Fleet operation keeps a single-robot fallback.*
@@ -120,13 +120,13 @@ The repository documents this contract and includes a mock robot.
 The planner generates a complete mission before execution and uses no real-time robot or perception feedback.
 Formal verification is not yet available for multi-robot missions; only the schema check applies.
 LLM outputs are not deterministic, so the planner logs each request and mission by default.
+Only the orchard site plugin has been used in the field; the plugin interface has not yet been used with other kinds of site.
 
 # Research impact statement
 
 The planner is the software base of a series of studies by our group, and the repository keeps a tag for the version used in each one: `icra-2025` (syntax-feedback planning for precision agriculture [@CarpinLLMSubmitted]), `ifac-2025` (heterogeneous robots [@CARPINIFAC2025]), `icra-2026` (formal verification of mission intent [@zuzuarregui2025asyouwish]), and `tfr-2026` (end-to-end system with BT execution on the robot [@zuzuarregui2026tfr]).
 Its fleet discovery and allocation are the base of ongoing work on LLM-assisted task recovery for agricultural robot fleets [@zuzuarregui2027mas].
-These studies report research results on planning and execution.
-The closest, @zuzuarregui2026tfr, tests the whole system, from request to robot, in commercial orchards, while this paper describes the planner as software that others can install, configure, and extend to their own robots.
+These studies report research results; this paper describes the planner as software that others can install, configure, and extend to their own robots.
 
 We used the planner in commercial pistachio and citrus orchards [@zuzuarregui2026tfr].
 In the pistachio orchard, it controlled an Amiga mobile platform with a mounted Kinova Gen3 manipulator; the operator gave all commands from a phone, and the missions included following the operator, navigating to named trees, and arm motions.

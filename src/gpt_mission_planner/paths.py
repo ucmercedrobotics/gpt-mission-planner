@@ -18,7 +18,7 @@ WEB_DIR: Path = PACKAGE_DIR / "web"
 SYSTEM_PROMPTS_DIR: Path = PACKAGE_DIR / "system_prompts"
 CONTEXT_DIR: Path = PACKAGE_DIR / "resources" / "context"
 
-DEFAULT_CONFIG: Path = CONFIG_DIR / "localhost.yaml"
+DEFAULT_CONFIG: Path = CONFIG_DIR / "default.yaml"
 # Environment variable that selects the config for `gmp run` and `gmp serve`.
 CONFIG_ENV_VAR: str = "GMP_CONFIG"
 # A user's own config, picked up from the working directory.

@@ -8,7 +8,7 @@ gmp serve --config <file>.yaml    # web app
 ```
 
 Without `--config`, the planner uses the `GMP_CONFIG` environment variable, then `gmp.yaml` in the
-working directory, then `localhost.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
+working directory, then `default.yaml` from this folder. `make run` / `make webapp` pass `CONFIG=<file>` through.
 
 Relative paths in a config are resolved against the working directory first, then against the
 config file's folder, then against the installed package (so `resources/...` names a context file
@@ -17,7 +17,8 @@ shipped with the planner). Schema paths such as `schemas/amiga_btcpp.xsd` are lo
 
 | File | Purpose |
 | --- | --- |
-| `localhost.yaml` | Default config for local development and the web app. |
+| `default.yaml` | Default config: one robot (`amiga_btcpp`), no site, no fleet discovery. |
+| `orchard.yaml` | The default with the orchard site and fleet discovery on ([docs/orchard.md](../../../docs/orchard.md)). |
 | `kinova.yaml` | Kinova manipulator only. |
 | `farm_polygons/` | Orchard layouts for the orchard site plugin (`mission.site.polygon_file`). |
 
@@ -117,11 +118,10 @@ deprecation warning.
 
 If neither layout can be read, the planner logs a warning and runs without a site.
 
-The orchard adds its own context file to the prompt (the farm layout and its driving rules,
-[sites/orchard/orchard_context.j2](../sites/orchard/orchard_context.j2)), so it is not listed in
-`context_files`. It also gives other `.j2` context files the variables `farm_polygon` and
-`tree_points`, sends the tree map to the robot,
-splits fleet missions by aisle, and draws the orchard in the web app.
+The orchard adds its own context file to the prompt, the farm layout and driving rules in
+[sites/orchard/orchard_context.j2](../sites/orchard/orchard_context.j2), so do not list it in
+`context_files`. Other `.j2` context files get the variables `farm_polygon` and `tree_points`,
+as `sites/orchard/orchard_raw_gps.j2` does ([docs/orchard.md](../../../docs/orchard.md)).
 
 #### Farm polygon files
 

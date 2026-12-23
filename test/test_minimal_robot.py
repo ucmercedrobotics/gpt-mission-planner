@@ -31,9 +31,9 @@ def test_config_is_the_default_with_the_robot_keys_changed():
     example = load(EXAMPLE / "gmp.yaml")
     for key in ("schema_paths", "context_files"):
         assert example["mission"].pop(key) != default["mission"].pop(key)
-    # the default is the orchard demo; the example robot has no site
+    # neither plans against a site; the orchard demo is config/orchard.yaml
     assert "site" not in example["mission"]
-    assert default["mission"].pop("site")["type"] == "orchard"
+    assert "site" not in default["mission"]
     assert example == default
 
 

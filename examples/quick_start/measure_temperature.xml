@@ -1,0 +1,10 @@
+<root BTCPP_format="4" schema_location="schemas/amiga_btcpp.xsd">
+  <Mission>Drive 5 meters forward, measure the temperature, then come back to where you started.</Mission>
+  <BehaviorTree ID="MeasureTemperatureAndReturn">
+    <Sequence>
+      <MoveToRelativeLocation name="drive_forward" action_name="move_in_frame" x="5" y="0" />
+      <MeasureTemperature name="measure_temperature" action_name="read_temperature_sensor" temperature="{temperature}" />
+      <MoveToRelativeLocation name="drive_back" action_name="move_in_frame" x="-5" y="0" />
+    </Sequence>
+  </BehaviorTree>
+</root>

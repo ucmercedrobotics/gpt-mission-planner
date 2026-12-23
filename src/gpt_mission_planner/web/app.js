@@ -31,6 +31,7 @@ const sendSavedMissionBtn = document.getElementById("sendSavedMission");
 const clearSavedMissionBtn = document.getElementById("clearSavedMission");
 const clearAllMissionsBtn = document.getElementById("clearAllMissions");
 const targetModeSelect = document.getElementById("targetMode");
+const targetModeRow = document.getElementById("targetModeRow");
 const schemaRow = document.getElementById("schemaRow");
 const tcpHostRow = document.getElementById("tcpHostRow");
 const tcpPortRow = document.getElementById("tcpPortRow");
@@ -764,6 +765,16 @@ const applyTargetMode = () => {
   if (tcpPortRow) tcpPortRow.hidden = !manual;
 };
 
+// The Target choice only exists when the server runs fleet discovery; without
+// it every mission goes to the manual host / port (network.tcp in the config).
+const showTargetChoice = (enabled) => {
+  if (targetModeRow) targetModeRow.hidden = !enabled;
+  if (!enabled && targetModeSelect && targetModeSelect.value !== "manual") {
+    targetModeSelect.value = "manual";
+    applyTargetMode();
+  }
+};
+
 const formatLastSeen = (seconds) => {
   if (seconds === null || seconds === undefined) return "never";
   if (seconds < 1) return "just now";
@@ -839,6 +850,7 @@ const fetchFleet = async () => {
   try {
     const data = await fetchJson("/robots", {}, { retries: 0, timeoutMs: 4000 });
     fleetEnabled = Boolean(data.enabled);
+    showTargetChoice(fleetEnabled);
     const robots = Array.isArray(data.robots) ? data.robots : [];
     fleetEligibleCount = robots.filter((r) => r.eligible).length;
     if (fleetCard) fleetCard.hidden = !fleetEnabled;

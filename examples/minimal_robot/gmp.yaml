@@ -1,4 +1,4 @@
-# The default config (localhost.yaml) with only the three `mission` keys below
+# The default config (default.yaml) with only the two `mission` keys below
 # changed. See docs/adding_a_robot.md.
 logging:
   level: DEBUG
@@ -51,7 +51,7 @@ network:
     port: 12346
 
 fleet:
-  enabled: true
+  enabled: false
   discovery:
     host: "0.0.0.0"
     port: 8003

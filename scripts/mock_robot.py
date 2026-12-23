@@ -26,6 +26,11 @@ missions going to your executor:
 
     python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346 --no-listen
 
+Without fleet discovery (fleet.enabled: false), --no-register makes it a
+mission receiver only, for the planner's network.tcp address:
+
+    python3 scripts/mock_robot.py --bt-port 12346 --no-register --print-xml
+
 Note the direction of the mission channel: the planner is the TCP *client* and
 connects out to this port. The robot is always the listener.
 """
@@ -318,6 +323,12 @@ def main() -> int:
         "there and you only want registration and heartbeats.",
     )
     parser.add_argument(
+        "--no-register",
+        action="store_true",
+        help="Do not register or send heartbeats: only receive missions. Use with "
+        "a planner that runs without fleet discovery (fleet.enabled: false).",
+    )
+    parser.add_argument(
         "--token", default=None, help="X-Fleet-Token, if the planner requires one"
     )
     parser.add_argument("--verbose", "-v", action="store_true")
@@ -357,16 +368,21 @@ def main() -> int:
             "Behavior tree receiver listening on %s:%d", args.bind, args.bt_port
         )
 
-    try:
-        register(args)
-    except Exception as exc:
-        logger.error("Registration failed against %s: %s", args.planner, exc)
-        logger.error("Is the planner running with fleet.enabled: true?")
-        if server is not None:
-            server.shutdown()
-        return 1
-
-    threading.Thread(target=heartbeat_loop, args=(args,), daemon=True).start()
+    if args.no_register:
+        logger.info("Not registering (--no-register): receiving missions only.")
+    else:
+        try:
+            register(args)
+        except Exception as exc:
+            logger.error("Registration failed against %s: %s", args.planner, exc)
+            logger.error(
+                "Is the planner running with fleet.enabled: true? Without fleet "
+                "discovery, run with --no-register."
+            )
+            if server is not None:
+                server.shutdown()
+            return 1
+        threading.Thread(target=heartbeat_loop, args=(args,), daemon=True).start()
 
     def _stop(_signum, _frame):
         SHUTDOWN.set()
@@ -374,16 +390,17 @@ def main() -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    logger.info("Running. Ctrl-C to deregister and exit.")
+    logger.info("Running. Ctrl-C to exit.")
     SHUTDOWN.wait()
 
     logger.info("Shutting down...")
-    try:
-        delete(f"{args.planner}/robots/{args.robot_id}", args.token)
-        logger.info("Deregistered.")
-    except Exception as exc:
-        # Not fatal: the planner's TTL will drop us within heartbeat_ttl_s.
-        logger.warning("Deregistration failed (TTL will handle it): %s", exc)
+    if not args.no_register:
+        try:
+            delete(f"{args.planner}/robots/{args.robot_id}", args.token)
+            logger.info("Deregistered.")
+        except Exception as exc:
+            # Not fatal: the planner's TTL will drop us within heartbeat_ttl_s.
+            logger.warning("Deregistration failed (TTL will handle it): %s", exc)
     if server is not None:
         server.shutdown()
     return 0

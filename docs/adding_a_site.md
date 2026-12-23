@@ -121,7 +121,7 @@ mission:
   schema_paths:
     - "schemas/<robot>.xsd"
   context_files:
-    - "context/warehouse.j2"   # may use {{ zones }}
+    - "context/<robot>.txt"   # .j2 files here can also use {{ zones }}
   site:
     type: warehouse
     zones:
@@ -147,6 +147,7 @@ The orchard plugin is in [sites/orchard/](../src/gpt_mission_planner/sites/orcha
 | --- | --- |
 | `site.py` | `OrchardSite`: loads the polygon (`polygon_file` or inline `polygon`) and implements the hooks |
 | `tree_placement_generator.py` | Places the tree grid in the GPS polygon and computes rows, aisles and their entrances |
+| `orchard_context.j2` | The farm layout and driving rules added to every prompt |
 | `allocation.py` | Summarises the orchard and precomputes a balanced split by whole tree lines for the allocation LLM |
 | `orchard_fleet.j2` | The allocation request, which asks for `assigned_aisles` and `assigned_tree_indices` in `site_data` |
 | `overlay.py` | Finds the trees that a mission visits (`MoveToTreeID`), for the map |

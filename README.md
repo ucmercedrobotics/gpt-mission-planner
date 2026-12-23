@@ -19,14 +19,12 @@ uses cloud LLMs or a local OpenAI-compatible model server.
 It is for operators who want to give a robot a mission in plain language; for integrators who
 connect ROS 2 robots to it; and for researchers who study LLM-based mission planning.
 
-The core is robot-agnostic: it learns what a robot can do from the robot's schema, and it needs no
-knowledge of the place the robot works in. Knowledge of a kind of site is a **site plugin**. The
-planner ships one, the orchard plugin used in our field deployments: from a GPS polygon of the
-orchard it derives trees, rows and aisles for the LLM and the robot, splits fleet missions by
-aisle, and draws the orchard on a map in the web interface. The default configuration is this
-orchard demo. Without a site, the planner plans from the robot schemas alone (see
-[examples/minimal_robot/](examples/minimal_robot/)), and other kinds of site can be added as plugins
-([docs/adding_a_site.md](docs/adding_a_site.md)).
+The core is robot- and site-agnostic: it learns what a robot can do from its schema, and what it
+knows about the work site comes from an optional **site plugin**. The default configuration has
+no site: the planner plans from the robot's schema and context alone. The bundled orchard plugin
+derives trees, rows and aisles from a GPS polygon, splits fleet missions by aisle, and draws the
+orchard on a map ([docs/orchard.md](docs/orchard.md)). To add a kind of site, see
+[docs/adding_a_site.md](docs/adding_a_site.md).
 
 https://github.com/user-attachments/assets/cd18a3b1-1cd3-48e9-ae74-825cca88b508
 
@@ -41,8 +39,7 @@ Planner host:
     supports, for example OpenAI, Anthropic or Google, or
   - a local OpenAI-compatible model server, for example [vLLM](https://docs.vllm.ai/).
 
-  The planner does not require a specific provider. The default configuration uses OpenAI and
-  Anthropic; to use other models, see [Models and API keys](#models-and-api-keys).
+  See [Models and API keys](#models-and-api-keys).
 - Optional: Python 3.10 or later on the host, to run the mock robot in
   [scripts/mock_robot.py](scripts/mock_robot.py) (standard library only).
 
@@ -108,14 +105,12 @@ on and the tools are missing. The Docker image has both.
 
 ### Models and API keys
 
-The planner does not depend on a specific provider. It calls models through
-[LiteLLM](https://docs.litellm.ai/docs/providers), so each model in the configuration can come from
-any provider that LiteLLM supports, or from a local server. The configuration chooses the models,
-and a `.env` file in the repository root holds the keys for those models only.
+The planner calls models through [LiteLLM](https://docs.litellm.ai/docs/providers), so each
+model in the configuration can come from any provider LiteLLM supports, or from a local server.
+A `.env` file in the repository root holds the keys for the configured models.
 
-The default configuration ([localhost.yaml](src/gpt_mission_planner/config/localhost.yaml)) is one
-example. It uses OpenAI for the mission and Anthropic for LTL generation and the arbiter, so its
-`.env` is:
+The default configuration ([default.yaml](src/gpt_mission_planner/config/default.yaml)) uses
+OpenAI for the mission and Anthropic for LTL generation and the arbiter, so its `.env` is:
 
 ```bash
 OPENAI_API_KEY=<my_token_here>
@@ -128,7 +123,7 @@ a key is missing, the planner names it when it starts.
 To change the configuration, copy it to `gmp.yaml` in the repository root and edit the copy:
 
 ```bash
-cp src/gpt_mission_planner/config/localhost.yaml gmp.yaml
+cp src/gpt_mission_planner/config/default.yaml gmp.yaml
 ```
 
 The planner uses `gmp.yaml` instead of the default when it exists, and `make prod` picks up changes
@@ -170,25 +165,12 @@ Open http://localhost:8002. To use another host port, run `WEB_PORT=8080 make pr
 `make prod` runs the container in the background. To stop it, run
 `docker ps` to get the container ID, then `docker stop <container-id>`.
 
-To see the mission that the planner delivers without a robot, open a second terminal and run:
-
-```bash
-make server
-```
-
-This listens on `172.17.0.1:12346`, the Docker bridge address on Linux, and writes everything
-it receives to `test.bin`. When no robot has registered, the planner sends each mission to the
-`network.tcp` address in the configuration, which is this listener. Type a request in the web
-interface. Then run `strings test.bin` to see the mission XML and the site JSON (with the default
-configuration, the orchard's tree map). The format is
-described in [docs/robot_contract.md](docs/robot_contract.md#4-receive-a-mission). `make server`
-uses the bridge address, so it works only on a Linux host.
-
 ## Example usage
 
-This example goes from a request to the XML that a robot receives. It uses the mock robot in
-[scripts/mock_robot.py](scripts/mock_robot.py) in place of a real robot. You need the `.env` keys
-from [Installation](#installation), because the planner calls an LLM.
+This example goes from a request to the XML that a robot receives, with the default
+configuration (one robot, no site, no fleet). The mock robot in
+[scripts/mock_robot.py](scripts/mock_robot.py) stands in for a real robot. You need the `.env`
+keys from [Installation](#installation).
 
 1. Start the planner (if it is not already running):
 
@@ -196,81 +178,66 @@ from [Installation](#installation), because the planner calls an LLM.
    make prod
    ```
 
-2. In a second terminal, start a mock robot. It registers with the planner's discovery API on
-   port 8003, listens for missions on port 12346 and prints each behavior tree that it receives.
-   Stop `make server` first if it is running, because it uses the same port.
+2. In a second terminal, start a mock robot that listens for missions on port 12346 and prints
+   each one. `--no-register` skips fleet registration, which is off in the default configuration.
 
    ```bash
-   python3 scripts/mock_robot.py --robot-id amiga-01 --bt-port 12346 --print-xml
+   python3 scripts/mock_robot.py --bt-port 12346 --no-register --print-xml
    ```
 
-3. Confirm that the planner sees the robot:
+   Without Python on the host, `make server` listens on the same port instead and writes what it
+   receives to `test.bin` (Linux only).
 
-   ```bash
-   curl -s http://localhost:8003/robots | python3 -m json.tool
-   ```
-
-   The response lists `amiga-01` with `"liveness": "online"` and `"eligible": true`.
-
-4. Open http://localhost:8002. In the settings, keep **Target** at **Auto (discovered fleet)**
-   and the default site layout (an orchard). Enter this request in **Mission prompt** and send it:
+3. Open http://localhost:8002. The settings show the robot's schema (`amiga_btcpp`) and where
+   missions go: `network.tcp` in the configuration, `172.17.0.1:12346`, the mock robot through the
+   Docker bridge. On macOS, set **Host** to `host.docker.internal`. Enter this request in
+   **Mission prompt** and send it:
 
    ```text
-   Can you please visit Tree 1 and Tree 4, but don't approach them?
+   Drive 5 meters forward, measure the temperature, then come back to where you started.
    ```
 
-5. The planner generates the mission, validates it against `schemas/amiga_btcpp.xsd` and sends it
-   to `amiga-01`. The mock robot logs the frames and the behavior tree, then sends an
-   acknowledgement (shortened here; the mission ID and sizes are different on each run):
+4. The planner generates the mission, validates it against `schemas/amiga_btcpp.xsd`, verifies
+   it and sends it. The mock robot logs it and acknowledges it (shortened here):
 
    ```text
-   [amiga-01] INFO Frame 1: behavior tree, ... bytes
-   [amiga-01] INFO Frame 2: ... bytes, keys: aisle_entrances, aisle_to_entrance_indices, traversal_axis, trees
-   [amiga-01] INFO --- mission ... ---
-   [amiga-01] INFO   for robot:  amiga-01
-   [amiga-01] INFO   behavior tree:
+   [mock-01] INFO Frame 1: behavior tree, ... bytes
+   [mock-01] INFO Frame 2: ... bytes, keys: mission
+   [mock-01] INFO --- mission ... ---
+   [mock-01] INFO   goal tasks: ...
+   ...
+   [mock-01] INFO   behavior tree:
    <root BTCPP_format="4" ...>
    ...
-   [amiga-01] INFO Ack sent: {'accepted': True, 'robot_id': 'amiga-01', ...}
+   [mock-01] INFO Ack sent: {'accepted': True, 'robot_id': 'mock-01', ...}
    ```
 
-   The web interface shows the same XML and, because the orchard plugin has a map, the trees that
-   the mission visits.
-   [examples/orchard_demo/multirow_navigation.xml](examples/orchard_demo/multirow_navigation.xml)
+   Frame 2 is the goal specification that the mission was verified against
+   ([docs/robot_contract.md](docs/robot_contract.md#4-receive-a-mission)).
+   [examples/quick_start/measure_temperature.xml](examples/quick_start/measure_temperature.xml)
    is a mission for this request:
 
    ```xml
    <root BTCPP_format="4" schema_location="schemas/amiga_btcpp.xsd">
-     <Mission>Can you please visit Tree 1 and Tree 4, but don't approach them?</Mission>
-     <BehaviorTree ID="VisitTree1AndTree4">
+     <Mission>Drive 5 meters forward, measure the temperature, then come back to where you started.</Mission>
+     <BehaviorTree ID="MeasureTemperatureAndReturn">
        <Sequence>
-         <MoveToAisleHead name="EnterColumn1" action_name="move_to_aisle_head" id="1" />
-         <MoveToTreeID name="VisitTree1" action_name="follow_tree_id_waypoint" id="1" approach_tree="false" />
-         <MoveToAisleHead name="ExitColumn1" action_name="move_to_aisle_head" id="1" />
-         <MoveToAisleHead name="EnterColumn4" action_name="move_to_aisle_head" id="4" />
-         <MoveToTreeID name="VisitTree4" action_name="follow_tree_id_waypoint" id="4" approach_tree="false" />
+         <MoveToRelativeLocation name="drive_forward" action_name="move_in_frame" x="5" y="0" />
+         <MeasureTemperature name="measure_temperature" action_name="read_temperature_sensor" temperature="{temperature}" />
+         <MoveToRelativeLocation name="drive_back" action_name="move_in_frame" x="-5" y="0" />
        </Sequence>
      </BehaviorTree>
    </root>
    ```
 
    The LLM output can be different from this file, but it must pass validation against the same
-   schema. The other files in [examples/orchard_demo/](examples/orchard_demo/) are missions for
-   other requests. When **Save entire mission to logs** is on, the planner also saves the request
-   and the mission in `logs/missions/`.
+   schema. When **Save entire mission to logs** is on, the planner also saves the request and the
+   mission in `logs/missions/`.
 
-6. Stop the mock robot with Ctrl-C. It deregisters from the planner.
+5. Stop the mock robot with Ctrl-C.
 
-To try more than one robot, start a second mock robot with `--robot-id amiga-02 --bt-port 12347`,
-and ask for a mission that covers the whole orchard. The planner divides it between the two.
-
-More example requests:
-
-![Explicit queries](docs/images/explicit.png)
-
-![Implict queries](docs/images/implicit.png)
-
-![Farmer queries](docs/images/farmer.png)
+For a site with a map, named places and a fleet of robots, see the orchard example in
+[docs/orchard.md](docs/orchard.md).
 
 ## Command-line interface
 
@@ -281,8 +248,8 @@ make bash
 ```
 
 `make bash` mounts `src/`, `scripts/`, `examples/`, `test/` and `logs/` from your clone, installs
-the package in editable mode, and reads
-`.env`. In the container, run the planner with the default configuration:
+the package in editable mode, and reads `.env`. In the container, run the planner with the default
+configuration:
 
 ```bash
 make run
@@ -307,8 +274,10 @@ files from your clone. `make prod` uses the files that are built into the image.
   robot, starting from the example in [examples/minimal_robot/](examples/minimal_robot/).
 - [src/gpt_mission_planner/config/README.md](src/gpt_mission_planner/config/README.md) describes the configuration files and every option,
   including model routing (`online`, `offline` or `auto`) and local model servers.
-- [docs/adding_a_site.md](docs/adding_a_site.md) shows how to teach the planner about a new kind
-  of site (a warehouse, a building) with a site plugin, using the orchard plugin as the example.
+- [docs/orchard.md](docs/orchard.md) describes the bundled orchard site, with a fleet example
+  and example requests.
+- [docs/adding_a_site.md](docs/adding_a_site.md) shows how to write a site plugin for a new kind
+  of site, such as a warehouse.
 - [docs/robot_contract.md](docs/robot_contract.md) describes what a robot must implement:
   registration, heartbeats, the TCP mission format and the acknowledgement.
 - [gpt-mission-planner-schemas](https://github.com/ucmercedrobotics/gpt-mission-planner-schemas)
@@ -319,7 +288,7 @@ The web server ([server.py](src/gpt_mission_planner/server.py)) and the command-
 [mission_planner.py](src/gpt_mission_planner/mission_planner.py). Site-specific logic is in
 [sites/](src/gpt_mission_planner/sites/): the plugin interface and the orchard plugin.
 
-**Fleet discovery.** When `fleet.enabled` is `true` (as in the default configuration), robots
+**Fleet discovery.** When `fleet.enabled` is `true` (off by default, on in `orchard.yaml`), robots
 register with the planner on port 8003 and send heartbeats. The planner divides each mission across
 the robots that are online and idle, using the schema that each robot reports. When no robot is
 registered, the planner sends missions to the single `network.tcp` address. Formal verification

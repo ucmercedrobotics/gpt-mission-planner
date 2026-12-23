@@ -71,10 +71,6 @@ class Site:
         """Alternative layouts the operator may choose from, e.g. layout files."""
         return []
 
-    # Context files this site's `context_files()` took over, as configs used to
-    # list them (path endings). The planner drops them from `context_files`.
-    replaces_context_files: tuple[str, ...] = ()
-
     def selected_option(self) -> Optional[str]:
         """Which of `options()` this site was built from, if any."""
         return None

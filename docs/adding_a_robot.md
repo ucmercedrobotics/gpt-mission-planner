@@ -33,7 +33,7 @@ gmp serve
 Open http://localhost:8002. `minimal_robot` is selected as the schema. Ask
 "Go to the kitchen. If there is a cup, bring it to the table." The planner should produce a mission
 like [mission.xml](../examples/minimal_robot/mission.xml). To see what a robot would receive, run
-`make server` as described in the [quick start](../README.md#quick-start).
+the mock robot as in the [example](../README.md#example-usage).
 
 ## 2. Write the schema
 
@@ -63,10 +63,10 @@ such as the names of places, units, or rules like "pick up one object at a time"
 If you do not have a `gmp.yaml` yet, copy the default configuration:
 
 ```bash
-cp src/gpt_mission_planner/config/localhost.yaml gmp.yaml
+cp src/gpt_mission_planner/config/default.yaml gmp.yaml
 ```
 
-Then change the two keys that name your robot's files, and remove `site`:
+Then change the two keys that name your robot's files:
 
 ```yaml
 mission:
@@ -74,12 +74,12 @@ mission:
     - "schemas/<robot>.xsd"
   context_files:
     - "context/<robot>.txt"   # or [] for no context
-  # site: ...                 # remove it: the default is the orchard demo
 ```
 
-`site` selects a site plugin, which tells the planner about the place where the robots work. The
-default configuration uses the orchard plugin. Without a site, the planner plans from the schema
-and the context alone, and the web interface shows no map. To describe a new kind of site to the
+The default configuration has no `site`, so the planner plans from the schema and the context
+alone, and the web interface shows no map. `mission.site` selects a site plugin, which tells the
+planner about the place where the robots work, such as the bundled orchard
+([orchard.md](orchard.md)). To describe a new kind of site to the
 planner, see [adding_a_site.md](adding_a_site.md).
 
 The example's [gmp.yaml](../examples/minimal_robot/gmp.yaml) is the default configuration with

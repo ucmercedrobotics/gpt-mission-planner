@@ -171,9 +171,10 @@ Lengths are 4-byte big-endian unsigned ints. XML is raw bytes; JSON is UTF-8.
 
 - The keys of frame 2, apart from `mission`, come from the configured site plugin
   (`mission.site`, see [adding_a_site.md](adding_a_site.md)). Without a site, frame 2 holds only
-  `mission`, and it is sent only when there is a goal spec or a fleet share. If there is neither a
-  site payload nor a `mission`, only fields 1–2 are transmitted.
-- The orchard plugin (the default configuration) sends its tree map: minimal tree fields
+  `mission` and is sent only when there is a goal spec or a fleet share; otherwise only fields 1–2
+  are sent. Planners before site plugins sent `"trees": []` in this case, so read `trees` with a
+  default.
+- The orchard plugin ([orchard.md](orchard.md)) sends its tree map: minimal tree fields
   (`tree_index,row,col,lat,lon`), with aisle entrances published separately via
   `aisle_entrances` + `aisle_to_entrance_indices`. (These were called `row_entrances` /
   `row_to_entrance_indices` before aisle-based traversal landed.)

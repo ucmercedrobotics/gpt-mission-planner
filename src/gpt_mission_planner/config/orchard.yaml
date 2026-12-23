@@ -42,8 +42,9 @@ mission:
   context_files:
     - "resources/context/prompts/mission_planner/manipulators/kinova.txt"
   # The site plugin: what the planner knows about where the robots work.
-  # This default is our orchard demo (GPS polygon, rows, aisles; web map).
-  # Remove `site` to plan from the robot schemas alone. docs/adding_a_site.md
+  # This is our orchard demo (GPS polygon, rows, aisles; web map), with fleet
+  # discovery on. Remove `site` to plan from the robot schemas alone.
+  # docs/adding_a_site.md
   site:
     type: orchard
     polygon_file: "farm_polygons/reza_medium.yaml"
